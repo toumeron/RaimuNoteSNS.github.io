@@ -10,6 +10,6 @@
     "start": "node external-notifications.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.104.1"
+    "@supabase/supabase-js": "2.120.0"
   }
 }
