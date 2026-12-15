@@ -91,13 +91,45 @@ const SPACE_SPECTRUM_HOP = 1024;
 // callRecorder
 // callRecorder
 // microphone
+type AudioNavigator = Navigator & { audioSession?: { type: string } };
+let audioCaptureDepth = 0;
+let previousAudioSessionType: string | undefined;
+
+/** Reserve a capture-compatible audio session until microphone use has ended. */
+function beginAudioCaptureSession(): () => void {
+  const audioSession = typeof navigator === 'undefined' ? undefined : (navigator as AudioNavigator).audioSession;
+  if (!audioSession) return () => {};
+
+  if (audioCaptureDepth === 0) previousAudioSessionType = audioSession.type;
+  audioCaptureDepth++;
+  try { audioSession.type = 'play-and-record'; } catch { /* Older Safari may not support this mode. */ }
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    audioCaptureDepth = Math.max(0, audioCaptureDepth - 1);
+    if (audioCaptureDepth !== 0) return;
+    const restoreType = previousAudioSessionType || 'auto';
+    previousAudioSessionType = undefined;
+    if (audioSession.type === 'play-and-record') {
+      try { audioSession.type = restoreType; } catch { /* Ignore unsupported restoration. */ }
+    }
+  };
+}
+
 /** Request recording permission from the call button's user gesture. */
 async function requestMicrophonePermission(): Promise<void> {
   if (!window.isSecureContext) throw new Error('マイクを使うにはHTTPSでページを開いてください。');
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('この環境ではマイクを利用できません。端末のブラウザで開き直してください。');
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  // SpeechRecognition captures its own audio. Do not keep a second microphone open.
-  stream.getTracks().forEach(track => track.stop());
+  const restoreAudioSession = beginAudioCaptureSession();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // SpeechRecognition captures its own audio. Do not keep a second microphone open.
+    stream.getTracks().forEach(track => track.stop());
+  } finally {
+    restoreAudioSession();
+  }
 }
 
 function microphoneErrorMessage(error: unknown): string {
@@ -130,6 +162,7 @@ class CallRecorder {
     let context: AudioContext | null = null;
     let recorder: MediaRecorder | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let restoreAudioSession: (() => void) | null = null;
     let cancelled = false;
     const release = () => {
       if (timer) clearInterval(timer);
@@ -137,6 +170,8 @@ class CallRecorder {
       stream?.getTracks().forEach(track => track.stop());
       context?.close().catch(() => {});
       context = null;
+      restoreAudioSession?.();
+      restoreAudioSession = null;
     };
     this.cancel = () => {
       cancelled = true;
@@ -149,6 +184,7 @@ class CallRecorder {
     };
     const run = async () => {
       try {
+        restoreAudioSession = beginAudioCaptureSession();
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         if (cancelled) { release(); return; }
         const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -271,7 +307,8 @@ let context:AudioContext|undefined;
 function configureAudioPlayback() {
   try {
     const session=(navigator as Navigator & {audioSession?:{type:string}}).audioSession;
-    if(session&&session.type!=='playback')session.type='playback';
+    const desiredType = audioCaptureDepth > 0 ? 'play-and-record' : 'playback';
+    if(session&&session.type!==desiredType)session.type=desiredType;
   } catch { /* Older Safari does not implement Audio Session. */ }
 }
 function getAudioPlaybackContext():AudioContext {
@@ -514,7 +551,6 @@ class Speaker {
 
 // spacePlayback
 // spacePlayback
-type AudioNavigator = Navigator & { audioSession?: { type: string } };
 /** Native audio sinks and system controls survive minimization and route changes. */
 class SpacePlayback {
   private players = new Map<string, HTMLAudioElement>();
@@ -686,4 +722,4 @@ function playIncomingRingtone(): () => void {
   };
 }
 
-export { CallRecorder,microphoneErrorMessage,playIncomingRingtone,preferRecordedCallSpeech,requestCallTranscription,requestMicrophonePermission,SpacePlayback,SpaceWaitingAudio,Speaker,ttsSupported,unlockAiAudio,unlockAudioPlayback,unlockIncomingRingtone };
+export { beginAudioCaptureSession,CallRecorder,microphoneErrorMessage,playIncomingRingtone,preferRecordedCallSpeech,requestCallTranscription,requestMicrophonePermission,SpacePlayback,SpaceWaitingAudio,Speaker,ttsSupported,unlockAiAudio,unlockAudioPlayback,unlockIncomingRingtone };

@@ -11,7 +11,7 @@ import { ProfileImageCropper } from "@/components/ProfileEditor";
 import { useAuth } from "@/hooks/useAuth";
 import { AI_CHAT_DELETED,AI_CHAT_HISTORY_CHANGED,AI_FRIENDS_CHANGED,avatarOf,checkLocalGemmaDownload,defaultAvatarUrl,deleteCustomAssistant,deleteLocalGemma,downloadLocalGemma,findAssistant,generateLocalGemma,getLocalGemmaState,GROUP_CALL_INSTRUCTION,listAssistants,loadAvatars,loadLocalGemma,releaseLocalGemma,runGroupFriendTurn,saveAvatars,saveCustomAssistant,streamChatWithFallback,subscribeLocalGemma,syncFriends,writeFriendSetting,type AssistantDraft,type AssistantItem,type AvatarMap,type FriendCallUtterance } from "@/lib/aiFriends";
 import { BUILTIN_MODELS,deleteModel,inferModelFormat,isSupportedModelFile,listModels,MODEL_ACCEPT,MODEL_FORMAT_LABEL,putModel,type ModelSource,type StoredModel } from "@/lib/avatarModels";
-import { CallRecorder,CALM_FEMALE_VOICE_ID,CALM_FEMALE_VOICE_NAME,microphoneErrorMessage,playIncomingRingtone,preferRecordedCallSpeech,requestCallTranscription,requestMicrophonePermission,Speaker,ttsSupported,unlockAiAudio,unlockIncomingRingtone } from "@/lib/callRecorder";
+import { beginAudioCaptureSession,CallRecorder,CALM_FEMALE_VOICE_ID,CALM_FEMALE_VOICE_NAME,microphoneErrorMessage,playIncomingRingtone,preferRecordedCallSpeech,requestCallTranscription,requestMicrophonePermission,Speaker,ttsSupported,unlockAiAudio,unlockIncomingRingtone } from "@/lib/callRecorder";
 import { canChangeChatModel,deleteLocalGemmaSession,isLocalGemmaSession,listLocalGemmaSessions,LOCAL_GEMMA_MODEL,normalizeChatModel,saveLocalGemmaSession,type LimeChatModel } from "@/lib/localGemmaConfig";
 import { allowAccountWrite,supabase } from "@/lib/supabase";
 import { formatRelative,randomUUID } from "@/lib/utils";
@@ -466,6 +466,11 @@ type ListenHandlers = {
 
 class Listener {
   private rec: SR | null = null;
+  private restoreAudioSession: (() => void) | null = null;
+  private releaseAudioSession() {
+    this.restoreAudioSession?.();
+    this.restoreAudioSession = null;
+  }
   start(lang: string, h: ListenHandlers) {
     const C = srCtor();
     if (!C) {
@@ -490,15 +495,22 @@ class Listener {
       if (interim) h.onInterim?.(interim);
       if (final) h.onFinal?.(final);
     };
-    rec.onerror = (e) => h.onError?.(e.error);
+    rec.onerror = (e) => {
+      this.releaseAudioSession();
+      h.onError?.(e.error);
+    };
     rec.onend = () => {
       if (this.rec === rec) this.rec = null;
+      this.releaseAudioSession();
       h.onEnd?.();
     };
     this.rec = rec;
+    this.restoreAudioSession = beginAudioCaptureSession();
     try {
       rec.start();
     } catch (e) {
+      if (this.rec === rec) this.rec = null;
+      this.releaseAudioSession();
       h.onError?.(e instanceof Error ? e.message : "start-failed");
     }
   }
@@ -512,6 +524,7 @@ class Listener {
   abort() {
     const r = this.rec;
     this.rec = null;
+    this.releaseAudioSession();
     if (r) {
       r.onend = null;
       r.onerror = null;
