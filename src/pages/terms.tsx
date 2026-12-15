@@ -1,14 +1,13 @@
+import { Logo } from "@/components/AppLayout";
+import { Eye,FileText,HelpCircle,Landmark,Scale,ShieldAlert,ShieldCheck } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, FileText, ShieldAlert, Scale, ShieldCheck, Eye, HelpCircle, Landmark } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Logo } from "@/components/layout/AppLayout";
 
 
 export default function TermsPage() {
   const navigate = useNavigate();
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-start overflow-y-auto p-4 bg-white dark:bg-zinc-950 text-foreground transition-colors duration-200 sm:p-8">
+    <div data-lime-page-canvas className="relative flex min-h-screen flex-col items-center justify-start overflow-y-auto p-4 bg-white dark:bg-zinc-950 text-foreground transition-colors duration-200 sm:p-8">
       <div className="w-full max-w-3xl">
 
         {/* ヘッダーエリア */}
@@ -20,7 +19,7 @@ export default function TermsPage() {
         </div>
 
         {/* 規約本文カード */}
-        <div className="rounded-3xl border border-border/60 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 shadow-card-soft sm:p-10 transition-colors duration-200">
+        <div data-lime-content-surface className="rounded-3xl border border-border/60 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 shadow-card-soft sm:p-10 transition-colors duration-200">
 
           <div className="mb-8 flex items-center gap-3 text-primary">
             <FileText className="h-6 w-6" />

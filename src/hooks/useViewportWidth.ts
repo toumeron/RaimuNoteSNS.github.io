@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useCallback, useSyncExternalStore, useEffect, useRef, useState, useLayoutEffect, type RefObject } from "react";
+import { useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore,type RefObject } from "react";
 import { useInView } from "react-intersection-observer";
 
 // observePostElements
@@ -221,16 +221,12 @@ function useAutoPagination(query: {hasNextPage?: boolean; isFetching: boolean; i
   return ref;
 }
 
-export { useViewportWidth };
-export { useScrollDirection };
-export { useTimelinePortalTheme };
-export { useAutoTextarea };
-export { useMinuteTick };
-export { useIsMobile };
-export { useIsPWA };
-export { useAutoPagination };
-export { TIMELINE_PAGINATION_MARGIN };
-export { observePostElements };
-export { observeDocumentHeight };
-export { sharedBrowserStore };
-export { noBrowserSubscription };
+export { noBrowserSubscription,observeDocumentHeight,observePostElements,sharedBrowserStore,TIMELINE_PAGINATION_MARGIN,useAutoPagination,useAutoTextarea,useIsMobile,useIsPWA,useMinuteTick,useScrollDirection,useTimelinePortalTheme,useViewportWidth };
+
+
+/** Portaled dialogs sit outside the page but their touch events still reach window. */
+export function isPagePullBlocked(target?: EventTarget | null): boolean {
+  if (typeof document === 'undefined') return false;
+  if (document.querySelector('[role="dialog"][aria-modal="true"], [data-lime-audience-sheet], [data-lime-mobile-composer], .lime-media-lightbox')) return true;
+  return target instanceof Element && !!target.closest('[role="dialog"], input, textarea, select, [contenteditable="true"]');
+}

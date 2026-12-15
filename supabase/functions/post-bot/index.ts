@@ -1,5 +1,5 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { secretMatches } from '../_shared/security.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 // 使っていない引数 req を _req に変更して警告を解消
 Deno.serve(async (req) => {

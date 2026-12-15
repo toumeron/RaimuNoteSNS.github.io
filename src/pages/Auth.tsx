@@ -1,19 +1,15 @@
-import { useState, type FormEvent, useEffect, useRef } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { z } from 'zod';
-import { Heart, Sparkles } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from "@/components/ui/button";
-import { Label } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/button";
+import { Logo } from "@/components/AppLayout";
+import { Button,Input,Label,Tabs,TabsContent,TabsList,TabsTrigger } from '@/components/button';
 import { supabase } from '@/lib/supabase';
-import { Logo } from "@/components/layout/AppLayout";
+import { useEffect,useRef,useState,type FormEvent } from 'react';
+import { Link,useNavigate,useSearchParams } from 'react-router-dom';
+import { z } from 'zod';
 
-import { toast } from 'sonner';
+import { SavedAccountList } from "@/components/AppLayout";
 import { useAuth } from '@/hooks/useAuth';
-import { SavedAccountList } from "@/components/layout/AppLayout";
+import { toast } from 'sonner';
 
-import { companyReturnUrl, returnToCompany } from "@/lib/supabase";
+import { companyReturnUrl,returnToCompany } from "@/lib/supabase";
 
 const schema = z.object({
   email: z.string().email('メールアドレスの形式が正しくありません'),
@@ -212,7 +208,7 @@ export default function AuthPage() {
   }, []);
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden p-4 bg-black text-foreground transition-colors duration-200">
+    <div data-lime-page-canvas className="relative flex min-h-screen items-center justify-center overflow-hidden p-4 bg-black text-foreground transition-colors duration-200">
 
       {/* 背景画像：指定されたURLを全面に配置（動画と同じobject-coverでアスペクト比を維持） */}
       <img

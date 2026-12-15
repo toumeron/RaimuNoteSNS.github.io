@@ -1,35 +1,76 @@
+import { deleteList,discardListCover,fetchFollowListPage,getBookmarkPage,getBookmarkSavedTimes,recoverMissingBookmarks,searchLists,setSavedList,syncBlueskyBookmarks,type FollowListTab,type UserList } from '@/api/users';
+import { Avatar,AvatarFallback,AvatarImage,PrivateAccountBadge,ProviderVerificationBadge } from "@/components/avatar";
+import { Button } from "@/components/button";
+import { RepostedReplyCard } from "@/components/CommentList";
+import { ProfileListHeader } from "@/components/Header";
+import { ListArt,ListDialog,ListEditor,ListMembers } from "@/components/ListDialogs";
+import { PostCard } from "@/components/PostCard";
+import { PostCardSkeleton } from "@/components/PostPoll";
+import { FollowButton } from "@/components/ProfileHeader";
+import { OfflineBookmarkContext } from "@/components/QuotedPost";
+import { saveTimelineTabs,useTimelineTabs,type FeedTabValue } from "@/components/TimelineTabBar";
+import { useAuth,useBlueskySession } from "@/hooks/useAuth";
+import { useInvalidateLists,useList,useListFeed,useLists,useOfflineBookmarks,useSharedBookmarks,useSharedOfflineBookmarks } from "@/hooks/useFeed";
 import { useAutoPagination } from "@/hooks/useViewportWidth";
-import { useSharedOfflineBookmarks, useSharedBookmarks } from "@/hooks/useSharedAccountLists";
-import { useSharedDisplay, externalProfileMetadata } from "@/lib/externalAccounts";
-import { useOfflineBookmarks } from "@/hooks/useSharedAccountLists";
-import { OfflineBookmarkContext } from "@/components/feed/QuotedPost";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Search, Download, Trash2, Loader2, Lock, Pin, Plus, AlertTriangle } from "lucide-react";
-import { useEffect, useState, useRef } from "react";
-import { useNavigate, Link, useParams, useSearchParams } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
-import { getBookmarkPage } from "@/api/users";
-import { PostCardSkeleton } from "@/components/feed/PostPoll";
-import { PostCard } from "@/components/feed/PostCard";
-import { RepostedReplyCard } from "@/components/post/CommentList";
+import { fetchBlueskyProfile,isBlueskyProfileId,mergePostsByCreatedAt } from "@/lib/bluesky";
+import { externalProfileMetadata,useSharedDisplay } from "@/lib/externalAccounts";
 import { displayUsername } from "@/lib/utils";
-import { Avatar, AvatarImage, AvatarFallback, PrivateAccountBadge, ProviderVerificationBadge } from "@/components/ui/avatar";
-import { useLists, useList, useListFeed, useInvalidateLists } from "@/hooks/useTopics";
-import { deleteList, setSavedList, searchLists, type UserList, discardListCover } from "@/api/users";
-import { saveTimelineTabs, useTimelineTabs, type FeedTabValue } from "@/components/feed/TimelineTabBar";
-import { ListArt, ListEditor, ListMembers, ListDialog } from "@/components/lists/ListDialogs";
-import { Button } from "@/components/ui/button";
-import { toast } from "sonner";
-import { supabase } from "@/lib/supabase";
-import { fetchBlueskyProfile, isBlueskyProfileId, mergePostsByCreatedAt } from "@/lib/bluesky";
-import { fetchFollowListPage, type FollowListTab } from "@/api/users";
-import { FollowButton } from "@/components/profile/ProfileHeader";
-import { ProfileListHeader } from "@/components/layout/Header";
 import { type User } from "@/types/index";
+import { useInfiniteQuery,useQuery,useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle,ArrowLeft,Download,Loader2,Lock,Pin,Plus,Search,Trash2 } from "lucide-react";
+import { useEffect,useRef,useState } from "react";
+import { Link,useNavigate,useParams,useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+import { getBlueskyBookmarkPage,getStoredBlueskySession } from "../lib/bluesky";
+import { ACTIVE_ACCOUNT_KEY } from "../lib/savedAccounts";
+import { supabase } from "../lib/supabase";
+
+type Entry=Awaited<ReturnType<typeof getBookmarkPage>>['entries'][number];
+ type BookmarkFeedCursor={userId:string;did:string|null;savedTimes:Record<string,string>;native:{before?:{savedAt:string;id:string};done:boolean;buffer:Entry[]};bluesky:{cursor?:string;done:boolean;buffer:Entry[]};seen:string[]};
+/** Merge saved-time ordered sources before exposing a page, so later loads never insert newer rows above it. */
+ async function getBookmarkFeedPage(userId:string,did:string|null,previous:BookmarkFeedCursor|null,signal?:AbortSignal){
+ const check=()=>{signal?.throwIfAborted();if(localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==userId||(did&&getStoredBlueskySession()?.did!==did))throw new Error('連携アカウントが切り替わりました');};
+ check();
+ if(previous&&(previous.userId!==userId||previous.did!==did))throw new Error('ブックマークの取得条件が変わりました');
+ const savedTimes=previous?.savedTimes??await getBookmarkSavedTimes(userId,signal);check();
+ const native=previous?{...previous.native,buffer:[...previous.native.buffer]}:{before:undefined as {savedAt:string;id:string}|undefined,done:false,buffer:[] as Entry[]};
+ const bluesky=previous?{...previous.bluesky,buffer:[...previous.bluesky.buffer]}:{cursor:undefined as string|undefined,done:!did,buffer:[] as Entry[]};
+ const seen=new Set(previous?.seen),entries:Entry[]=[],visited=new Set<string>();let unavailable=0,blueskyError=false;
+ if(bluesky.cursor)visited.add(bluesky.cursor);
+ while(entries.length<20){
+  check();
+  await Promise.all([
+   !native.done&&!native.buffer.length?(async()=>{const page=await getBookmarkPage(userId,0,20,{client:supabase,userId,signal},false,native.before);check();native.buffer=[...page.entries];native.done=!page.nextCursor;native.before=page.nextCursor;unavailable+=page.unavailable;})():undefined,
+   !bluesky.done&&!bluesky.buffer.length?(async()=>{try{
+    // A migrated save can have an older LimeNote timestamp than its newly
+    // created remote record. Sort the remote snapshot before merging pages.
+    do{
+     const page=await getBlueskyBookmarkPage({userId,did:did!},bluesky.cursor,signal);check();
+     bluesky.buffer.push(...page.entries.map(entry=>({...entry,savedAt:savedTimes[entry.post.id]??entry.savedAt})));
+     if(page.cursor&&visited.has(page.cursor))throw new Error('Invalid bookmark cursor');
+     if(page.cursor)visited.add(page.cursor);bluesky.cursor=page.cursor;
+    }while(bluesky.cursor);
+    bluesky.done=true;
+    bluesky.buffer.sort((a,b)=>Date.parse(b.savedAt)-Date.parse(a.savedAt)||b.bookmarkId.localeCompare(a.bookmarkId));
+   }catch{check();blueskyError=true;bluesky.done=true;}finally{bluesky.buffer.sort((a,b)=>Date.parse(b.savedAt)-Date.parse(a.savedAt)||b.bookmarkId.localeCompare(a.bookmarkId));}})():undefined,
+  ]);
+  check();
+  // Empty pages may still have a continuation (e.g. deleted records).
+  if(!native.buffer.length&&!native.done||!bluesky.buffer.length&&!bluesky.done)continue;
+  const a=native.buffer[0],b=bluesky.buffer[0];if(!a&&!b)break;
+  const entry=!b||a&&(Date.parse(a.savedAt)>Date.parse(b.savedAt)||Date.parse(a.savedAt)===Date.parse(b.savedAt)&&a.bookmarkId.localeCompare(b.bookmarkId)>0)?native.buffer.shift()!:bluesky.buffer.shift()!;
+  if(!seen.has(entry.post.id)){seen.add(entry.post.id);entries.push(entry);}
+ }
+ const hasMore=!native.done||native.buffer.length>0||!bluesky.done||bluesky.buffer.length>0;
+ const next:BookmarkFeedCursor|undefined=hasMore?{userId,did,savedTimes,native,bluesky,seen:[...seen]}:undefined;
+ return {entries,posts:entries.map(entry=>entry.post),unavailable,blueskyError,next};
+}
 
 // Bookmarks
 function Bookmarks() {
   const { user } = useAuth();
+  const bluesky=useBlueskySession();
+  const client=useQueryClient();
   const sharing = useSharedDisplay();
   const navigate = useNavigate();
   const offline=useOfflineBookmarks(user?.id);
@@ -42,16 +83,38 @@ function Bookmarks() {
   const [search, setSearch] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   useEffect(() => { const timer = window.setTimeout(() => setSearchTerm(search.trim().toLocaleLowerCase()), 200); return () => window.clearTimeout(timer); }, [search]);
-  const ownQuery = useInfiniteQuery({ queryKey: ['bookmarks', 'pages', user?.id], queryFn: ({ pageParam }) => getBookmarkPage(user!.id, pageParam), initialPageParam: 0, getNextPageParam: page => page.next, enabled: !!user && !local && !sharing });
+  const recovery=useQuery({queryKey:['bookmarks','recovery','20261027',user?.id],queryFn:()=>{
+    const entries=client.getQueriesData<{pages?:{entries?:Entry[]}[]}>({queryKey:['bookmarks','pages',user!.id]}).flatMap(([,data])=>data?.pages?.flatMap(page=>page.entries??[])??[]);
+    return recoverMissingBookmarks(user!.id,entries);
+  },enabled:!!user&&!local,staleTime:Infinity,retry:false,refetchOnWindowFocus:false});
+  useEffect(()=>{if(recovery.data?.restored){void client.invalidateQueries({queryKey:['bookmarks','pages',user?.id]});void client.invalidateQueries({queryKey:['bookmarks','shared']});void client.invalidateQueries({queryKey:['bookmarks','ids',user?.id]});}},[recovery.dataUpdatedAt,user?.id,client]);
+  const sync=useQuery({queryKey:['bookmarks','sync',user?.id,bluesky?.did],queryFn:()=>syncBlueskyBookmarks(user!.id,bluesky!.did),enabled:!!user&&!!bluesky&&!local&&!sharing&&recovery.isSuccess,staleTime:30_000,retry:false,refetchOnWindowFocus:false});
+  useEffect(()=>{if(sync.dataUpdatedAt||sync.errorUpdatedAt){void client.invalidateQueries({queryKey:['bookmarks','pages',user?.id]});void client.invalidateQueries({queryKey:['bookmarks','ids',user?.id]});void client.invalidateQueries({queryKey:['bookmarks','bluesky-ids',user?.id]});}},[sync.dataUpdatedAt,sync.errorUpdatedAt,user?.id,client]);
+  const ownQuery = useInfiniteQuery({ queryKey: ['bookmarks', 'pages', user?.id,bluesky?.did??null,'saved-order-v2'], queryFn: ({ pageParam,signal }) => getBookmarkFeedPage(user!.id,bluesky?.did??null,pageParam,signal), initialPageParam: null as BookmarkFeedCursor|null, getNextPageParam: page => page.next, enabled: !!user && !local&&!recovery.isPending,retry:false,staleTime:30_000 });
   const sharedQuery = useSharedBookmarks(sharing && !local);
-  const query = sharing ? sharedQuery : ownQuery;
+  const query = sharing ? {...sharedQuery,
+    isPending:sharedQuery.isPending||ownQuery.isPending,
+    isFetching:sharedQuery.isFetching||ownQuery.isFetching,
+    isError:sharedQuery.isError||ownQuery.isError,
+    isFetchingNextPage:sharedQuery.isFetchingNextPage||ownQuery.isFetchingNextPage,
+    isFetchNextPageError:sharedQuery.isFetchNextPageError||ownQuery.isFetchNextPageError,
+    hasNextPage:sharedQuery.hasNextPage||ownQuery.hasNextPage,
+    fetchNextPage:(options?:{cancelRefetch?:boolean})=>Promise.all([sharedQuery.hasNextPage?sharedQuery.fetchNextPage(options):undefined,ownQuery.hasNextPage?ownQuery.fetchNextPage(options):undefined]),
+    refetch:()=>Promise.all([sharedQuery.refetch(),ownQuery.refetch()]),
+  } : ownQuery;
  const pageEnd = useAutoPagination(query, !local);
-  const onlinePosts = sharing ? sharedQuery.data?.pages.flatMap(page => page.items.map(entry => entry.post)) ?? [] : ownQuery.data?.pages.flatMap(page => page.posts) ?? [];
+  const onlineEntries=[...(sharing?sharedQuery.data?.pages.flatMap(page=>page.items)??[]:[]),...(ownQuery.data?.pages.flatMap(page=>page.entries)??[])];
+  onlineEntries.sort((a,b)=>Date.parse(b.savedAt)-Date.parse(a.savedAt)||b.bookmarkId.localeCompare(a.bookmarkId));
+  const onlinePosts=[...new Map(onlineEntries.map(entry=>[entry.post.id,entry.post])).values()];
   // Search every saved page, including bookmarks beyond the initially loaded page.
   useEffect(() => { if (!local && searchTerm && query.hasNextPage && !query.isFetching && !query.isFetchNextPageError) void query.fetchNextPage(); }, [local, searchTerm, query.hasNextPage, query.isFetching, query.isFetchNextPageError, query.fetchNextPage]);
   const posts = [...new Map((local ? localPosts : onlinePosts).map(post => [post.id, post])).values()].filter(post => !post.communityId&&(!searchTerm || [post.content, post.author.displayName, post.author.username].some(text => text?.toLocaleLowerCase().includes(searchTerm))));
   const unavailable = !local && !sharing && ownQuery.data?.pages.some(page => page.unavailable > 0);
-  const searching = !local && !!searchTerm && (query.isFetching || query.hasNextPage);
+  const searching = !local && !!searchTerm && !query.isError && (query.isFetching || query.hasNextPage);
+  const pending=!local&&posts.length===0&&(query.isPending||recovery.isPending);
+  const loadingMore=!local&&query.isFetchingNextPage;
+  const hasMore=!local&&!!query.hasNextPage;
+  const blueskyError=!local&&ownQuery.data?.pages.some(page=>page.blueskyError);
   return <section data-lime-bookmarks-page className="w-full">
     <header data-lime-bookmarks-header className="sticky top-0 z-[60] border-b border-border bg-background/95 backdrop-blur-md">
       <div className="flex h-14 items-center gap-4 px-3">
@@ -59,15 +122,17 @@ function Bookmarks() {
         {searchOpen ? <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-border px-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary"><Search className="h-4 w-4 shrink-0 text-muted-foreground" /><input autoFocus aria-label="ブックマークを検索" placeholder="ブックマークを検索" value={search} onChange={event => setSearch(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></label> : <><div className="flex min-w-0 flex-1 items-center gap-1"><h1 className="truncate text-xl font-bold">ブックマーク</h1>{offline.pwa&&<button type="button" aria-label={offline.saved?"オフライン保存データを削除":"ブックマークをすべてオフラインに保存"} title={offline.saved?"オフライン保存データを削除":"すべてオフラインに保存"} disabled={offline.busy||offline.checking||(!offline.saved&&!offline.online)} onClick={()=>void offline.toggle()} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-primary hover:bg-primary/10 disabled:opacity-40">{offline.busy?<Loader2 className="h-5 w-5 animate-spin"/>:offline.saved?<Trash2 className="h-5 w-5"/>:<Download className="h-5 w-5"/>}</button>}</div><button type="button" aria-label="ブックマークを検索" className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-muted" onClick={() => setSearchOpen(true)}><Search className="h-5 w-5" /></button></>}
       </div>
     </header>
-    {((local && localChecking) || (!local && query.isPending)) && <div className="px-4 sm:px-0"><PostCardSkeleton /><PostCardSkeleton /></div>}
+    {((local && localChecking) || pending) && <div className="px-4 sm:px-0"><PostCardSkeleton /><PostCardSkeleton /></div>}
     {!local && query.isError && <div className="px-4 py-10 text-center"><p className="text-sm text-muted-foreground">{sharing?'共有するアカウントのブックマークを読み込めませんでした。ログイン状態を確認してください。':'ブックマークの取得に失敗しました。'}</p><button type="button" className="mt-3 text-sm font-bold text-primary" onClick={() => query.refetch()}>再試行</button></div>}
+    {!local&&!sharing&&sync.isError&&<div role="alert" className="px-4 py-4 text-sm text-muted-foreground">{sync.error.message}<button type="button" className="ml-2 text-primary" onClick={()=>void sync.refetch()}>再試行</button></div>}
+    {blueskyError&&<div role="alert" className="px-4 py-4 text-sm text-muted-foreground">Blueskyのブックマークを取得できませんでした。<button type="button" className="ml-2 text-primary" onClick={()=>void ownQuery.refetch()}>再試行</button></div>}
     {local && sharing && sharedOffline.error && <p role="alert" className="px-4 py-5 text-center text-sm text-muted-foreground">オフライン保存したブックマークを読み込めませんでした。</p>}
-    {(local ? !localChecking : !query.isPending && !query.isError) && posts.length === 0 && !searching && <p className="px-4 py-10 text-center text-sm text-muted-foreground">{searchTerm ? '一致するブックマークがありません。' : local ? 'オフライン保存したポストがありません。' : 'ブックマークしたポストがありません。'}</p>}
-    {searching && <p role="status" className="px-4 py-3 text-center text-sm text-muted-foreground">ブックマークを検索中...</p>}
+    {(local ? !localChecking : !pending && !query.isError&&!blueskyError) && posts.length === 0 && !searching && !hasMore && <p className="px-4 py-10 text-center text-sm text-muted-foreground">{searchTerm ? '一致するブックマークがありません。' : local ? 'オフライン保存したポストがありません。' : 'ブックマークしたポストがありません。'}</p>}
+    {searching&&!pending&&!loadingMore && <p role="status" className="px-4 py-3 text-center text-sm text-muted-foreground">ブックマークを検索中...</p>}
     {offline.busy&&<p role="status" className="px-4 py-2 text-center text-xs text-muted-foreground">{offline.progress||"オフライン保存を処理中..."}</p>}
     <OfflineBookmarkContext.Provider value={local?localContext:null}>{posts.map(post => post.replyId ? <RepostedReplyCard key={post.id} post={post} /> : <PostCard key={post.id} post={post} />)}</OfflineBookmarkContext.Provider>
     {unavailable && <p className="px-4 py-4 text-center text-xs text-muted-foreground">削除済み、または現在閲覧できない投稿は表示されません。</p>}
-    {!local && query.isFetchingNextPage && <PostCardSkeleton />}
+    {loadingMore&&!pending && <PostCardSkeleton />}
     <div ref={pageEnd} className="h-px" aria-hidden="true" />
   </section>;
 }
@@ -152,6 +217,4 @@ function FollowersFollowingPage(){
  </section>;
 }
 
-export { Bookmarks as default };
-export { Lists };
-export { FollowersFollowingPage };
+export { Bookmarks as default,FollowersFollowingPage,Lists };

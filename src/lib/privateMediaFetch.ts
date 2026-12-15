@@ -1,10 +1,11 @@
-import { randomUUID, isInstalledPwa } from "@/lib/utils";
+import { isInstalledPwa,randomUUID } from "@/lib/utils";
 
 // privateMediaFetch
 /** Persist storage references, never public URLs for newly attached post media. */
 const POST_MEDIA_BUCKET = 'post-media';
 const MEDIA_PREFIX = `storage://${POST_MEDIA_BUCKET}/`;
 const localMedia = new Set<string>();
+const privateMediaDownloads = new Map<string,Promise<string|null>>();
 const mediaByReference = new Map<string,string>();
 const mediaRecords=new Map<string,{reference:string;bytes:number;users:number;eager:boolean;usedAt:number}>();
 let mediaTrimTimer:ReturnType<typeof setTimeout>|undefined,mediaLifecycle=false;
@@ -131,6 +132,7 @@ function createSupabaseReadFetch(baseUrl: string, transport: typeof fetch = fetc
 
 function clearPrivateMedia(): void {
   generation++;
+  privateMediaDownloads.clear();
   clearTimeout(mediaTrimTimer);mediaTrimTimer=undefined;
   if(mediaLifecycle)document.removeEventListener('visibilitychange',privateMediaHidden);
   mediaLifecycle=false;mediaRecords.clear();
@@ -176,10 +178,13 @@ function createPrivateMediaFetch(baseUrl: string, transport: typeof fetch = fetc
       const value = headers.get(key);
       if (value) credentials.set(key, value);
     }
-    const downloads = new Map<string, Promise<string | null>>();
+    const downloads = deferAttachments ? privateMediaDownloads : new Map<string, Promise<string | null>>();
     const deferred = new Map<string,string>();
     const resolve = (ref: string) => {
-      if (!downloads.has(ref)) downloads.set(ref, (async () => {
+      // Share overlapping bytes across feed/detail responses only for the same
+      // viewer, origin and account generation. Completed reads still recheck RLS.
+      const key=JSON.stringify([epoch,origin,credentials.get('authorization'),ref]);
+      if (!downloads.has(key)) downloads.set(key, (async () => {
         const path = ref.slice(MEDIA_PREFIX.length);
         if (!/^[\da-f-]{36}\/[\da-f-]{36}\/[\da-f-]{36}(?:--[1-9][0-9]{0,5}x[1-9][0-9]{0,5})?\.(png|jpg|webp|gif|avif)$/i.test(path)) return null;
         // A deferred image can outlive the JWT used to fetch its post metadata.
@@ -212,8 +217,8 @@ function createPrivateMediaFetch(baseUrl: string, transport: typeof fetch = fetc
         schedulePrivateMediaTrim();
         return local;
         }finally{releaseCached();}
-      })().finally(()=>downloads.delete(ref)));
-      return downloads.get(ref)!;
+      })().finally(()=>downloads.delete(key)));
+      return downloads.get(key)!;
     };
     const hydrate = async (value: unknown): Promise<unknown> => {
       if (Array.isArray(value)) return Promise.all(value.map(hydrate));
@@ -296,16 +301,4 @@ async function boundedResponseBlob(response: Response, maxBytes: number): Promis
   return new Blob(chunks,{type:response.headers.get('content-type')??''});
 }
 
-export { resolvePrivateMediaUrl };
-export { retainPrivateMediaUrl };
-export { trimPrivateMedia };
-export { clearPrivateMedia };
-export { createPrivateMediaFetch };
-export { POST_MEDIA_BUCKET };
-export { MEDIA_PREFIX };
-export { isDeferredPrivateMedia };
-export { privateMediaReference };
-export { createDevFunctionFetch };
-export { boundedResponseBlob };
-export { ResponseTooLarge };
-export { createSupabaseReadFetch };
+export { boundedResponseBlob,clearPrivateMedia,createDevFunctionFetch,createPrivateMediaFetch,createSupabaseReadFetch,isDeferredPrivateMedia,MEDIA_PREFIX,POST_MEDIA_BUCKET,privateMediaReference,resolvePrivateMediaUrl,ResponseTooLarge,retainPrivateMediaUrl };

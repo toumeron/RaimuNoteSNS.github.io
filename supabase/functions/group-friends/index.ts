@@ -1,12 +1,8 @@
-import { FRIEND_IMAGE_INSTRUCTION, chooseFriendImageQuery, findFriendPhoto, appendFriendPhoto, readFriendPhoto } from "./../_shared/chatContext.ts";
-import { invitedGroupFriends } from "./../_shared/chatContext.ts";
-import { GROUP_FRIEND_PARTICIPATION_INSTRUCTION, friendDeclinedReply, waitForFriendReply } from "./../_shared/chatContext.ts";
-import { FRIEND_REACTION_INSTRUCTION, parseFriendResponse } from "./../_shared/chatContext.ts";
-import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
-import {authenticate,boundedBody} from '../_shared/security.ts';
-import {boundedChatContext} from '../_shared/chatContext.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { appendFriendPhoto,boundedChatContext,chooseFriendImageQuery,findFriendPhoto,FRIEND_IMAGE_INSTRUCTION,FRIEND_REACTION_INSTRUCTION,friendDeclinedReply,GROUP_FRIEND_PARTICIPATION_INSTRUCTION,invitedGroupFriends,parseFriendResponse,readFriendPhoto,waitForFriendReply } from "../_shared/chatContext.ts";
+import { authenticate,boundedBody } from '../_shared/security.ts';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS'};
-export async function handleGroupFriends(req:Request):Promise<Response>{
+ async function handleGroupFriends(req:Request):Promise<Response>{
  if(req.method==='OPTIONS')return new Response(null,{headers});
  if(req.method!=='POST')return new Response(null,{status:405,headers});
  const actor=await authenticate(req,headers);if(actor instanceof Response)return actor;

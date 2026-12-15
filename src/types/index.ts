@@ -32,7 +32,7 @@ export type ExternalVideo = { fallback?: {playlist: string; format: 'hls' | 'mp4
 
 export type ExternalPostDetails = { views?:number; bookmarks?:number; reposts?:number; quotes?:number; poll?:import("@/lib/utils").Poll; communityNote?:string };
 
-export type Post = {
+ type Post = {
   communityId?: string;
   community?: {id:string;name:string};
   externalDetails?: ExternalPostDetails;
@@ -72,6 +72,8 @@ export type Post = {
    */
   commentsCount: number;
   likedByMe: boolean;
+  bookmarkedByMe?: boolean;
+  bookmarkOwnerDid?: string;
   clientName?: string;
 
   // --- リポスト機能用の追加 ---
@@ -95,7 +97,7 @@ export type Post = {
   isBot?: boolean; // AIによる自動投稿かどうか
 };
 
-export type Comment = {
+ type Comment = {
   clientName?: string;
   id: string;
   postId: string;
@@ -108,11 +110,6 @@ export type Comment = {
   likesCount?: number;
   likedByMe?: boolean;
   likes_count?: number; // DBのスキーマに合わせたlikes_count
-};
-
-export type Follow = {
-  followerId: string;
-  followingId: string;
 };
 
 // 投稿カードに渡しやすくするための拡張型

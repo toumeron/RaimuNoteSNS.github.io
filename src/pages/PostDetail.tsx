@@ -1,36 +1,32 @@
-import {postPath,postActivityPath} from '@/lib/postPath';
-import { initialImageFrame, initialMediaSize, openMediaViewer } from "@/lib/mediaThumbnail";
-import { displayUsername, randomUUID, splitMentionText, mentionProfileHandle, hasStickers, formatDate, formatRelative, getYouTubeId, nextTwitterReplyCursor, canShowPostLinkPreview, hasAttachedPostVideo, spaceLinkIn, getCommentAncestors } from "@/lib/utils";
-import { PostSourceLabel, ExternalPostDetails, LinkPreviewCard, useLinkPreview, QuotedPost, PostImages } from "@/components/feed/QuotedPost";
-import { PrivateMediaImage, ProviderVerificationBadge, PrivateAccountBadge, Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { xConversationPage, twitterReplyUrl } from "@/lib/fxTwitter";
-import { PostVideoPlayer } from "@/components/video/PostVideoPlayer";
-import { PostPoll, PostCardSkeleton } from "@/components/feed/PostPoll";
-import { ExternalReplyDetail, ExternalReplyList } from "@/components/post/CommentList";
-import { mobilePostMenuOS, ExternalLikeButton, HighlightPostMenuButton, PinPostMenuButton, RepostButton, BookmarkButton } from "@/components/feed/RepostButton";
-import { useLayoutEffect, useState, useEffect, useRef, type CSSProperties } from "react";
-import { renderStickerText } from "@/components/feed/QuotedPost";
-import { SpacePostCard } from "@/components/spaces/SpaceProvider";
-import { useDesktopLayout } from "@/components/layout/DesktopLayoutContext";
+import { getCommentLikers,getExternalPostActivity,hasExternalActivity,type ActivityCursor } from "@/api/external-posts";
+import { deletePost,getPostLikers,getPostQuoteCount,getPostQuotes,getPostReposters } from "@/api/posts";
+import { Avatar,AvatarFallback,AvatarImage,PrivateAccountBadge,PrivateMediaImage,ProviderVerificationBadge } from "@/components/avatar";
+import { Button,Skeleton } from "@/components/button";
+import { CommentForm } from "@/components/CommentForm";
+import { CommentCard,CommentList,ExternalReplyDetail,ExternalReplyList,ReplyChain } from "@/components/CommentList";
+import { useDesktopLayout } from "@/components/DesktopLayoutContext";
+import { LikeButton } from "@/components/LikeButton";
+import { PostCard,YouTubeEmbed } from "@/components/PostCard";
+import { PostComposer } from "@/components/PostComposer";
+import { PostCardSkeleton,PostPoll } from "@/components/PostPoll";
+import { PostVideoPlayer } from "@/components/PostVideoPlayer";
+import { FollowButton } from "@/components/ProfileHeader";
+import { ExternalPostDetails,LinkPreviewCard,PostImages,PostSourceLabel,QuotedPost,renderStickerText,useLinkPreview } from "@/components/QuotedPost";
+import { BookmarkButton,ExternalLikeButton,HighlightPostMenuButton,mobilePostMenuOS,PinPostMenuButton,RepostButton } from "@/components/RepostButton";
+import { SpacePostCard } from "@/components/SpaceProvider";
+import { useAuth,useBlueskySession } from "@/hooks/useAuth";
+import { useComments,usePost } from "@/hooks/useFeed";
+import { fetchBlueskyPostThread,getBlueskyUriFromPostId } from "@/lib/bluesky";
+import { twitterReplyUrl,xConversationPage } from "@/lib/externalAccounts";
+import { initialImageFrame,initialMediaSize,openMediaViewer } from "@/lib/mediaThumbnail";
+import { getCurrentUserId,sendLimeDrop,supabase } from "@/lib/supabase";
+import { canShowPostLinkPreview,displayUsername,formatDate,formatRelative,getCommentAncestors,getYouTubeId,hasAttachedPostVideo,hasStickers,mentionProfileHandle,nextTwitterReplyCursor,postActivityPath,postActivitySelection,postPath,randomUUID,spaceLinkIn,splitMentionText } from "@/lib/utils";
+import { type PostWithAuthor,type User } from "@/types/index";
+import { useInfiniteQuery,useQuery,useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft,ChartBarBig,Globe,Link as LinkIcon,Loader2,Lock,MessageCircle,MoreHorizontal,Plus,Send,Share2,Trash2,Upload,Users,X } from "lucide-react";
+import { useEffect,useLayoutEffect,useRef,useState,type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, MessageCircle, X, Plus, Link as LinkIcon, Upload, Send, Globe, MoreHorizontal, Trash2, ChartBarBig, Lock, Users, Loader2, Share2 } from "lucide-react";
-import { LikeButton } from "@/components/post/LikeButton";
-import { CommentList, CommentCard, ReplyChain } from "@/components/post/CommentList";
-import { CommentForm } from "@/components/post/CommentForm";
-import { usePost, useComments } from "@/hooks/useFeed";
-import { fetchBlueskyPostThread, getBlueskyUriFromPostId } from "@/lib/bluesky";
-import { useBlueskySession, useAuth } from "@/hooks/useAuth";
-import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
-import { YouTubeEmbed, PostCard } from "@/components/feed/PostCard";
-import { supabase, sendLimeDrop } from "@/lib/supabase";
-import { getCurrentUserId } from "@/lib/currentUser";
-import { deletePost, getPostLikers, getPostQuotes, getPostReposters, getPostQuoteCount } from "@/api/posts";
-import { type PostWithAuthor, type User } from "@/types/index";
-import { getExternalPostActivity, hasExternalActivity, type ActivityCursor, getCommentLikers } from "@/api/external-posts";
-import { Skeleton, Button } from "@/components/ui/button";
-import { FollowButton } from "@/components/profile/ProfileHeader";
-import { PostComposer } from "@/components/feed/PostComposer";
+import { Link,useNavigate,useParams,useSearchParams } from "react-router-dom";
 
 // PostDetail
 // ReplyDetail
@@ -1307,7 +1303,7 @@ function RootPostDetail({ replyId }: { replyId: string | null }) {
             height: calc(44px + env(safe-area-inset-top, 0px));
             padding-top: env(safe-area-inset-top, 0px);
             /* ダーク/ライト両方のテーマトークンに追従させる（他の要素と同じ --background 系変数を使用） */
-            background: hsl(var(--background));
+            background: var(--background);
             color: hsl(var(--foreground));
             border-bottom: 0;
           }
@@ -2274,27 +2270,27 @@ function RootPostDetail({ replyId }: { replyId: string | null }) {
 }
 
 // PostActivity
-const tabs=[{id:'quotes',label:'引用'},{id:'reposts',label:'リポスト'},{id:'likes',label:'いいね'}] as const;
 function PostActivity(){
  const {postId='',communityId}=useParams<{postId:string;communityId?:string}>();const [params,setParams]=useSearchParams();const replyId=params.get('reply');
- const external=hasExternalActivity(postId),twitter=postId.startsWith('x:');
- const visibleTabs=twitter?[]:tabs;
- const requestedTab=params.get('tab')==='reposts'?'reposts':params.get('tab')==='likes'||(!params.get('tab')&&replyId)?'likes':'quotes';
- const tab=twitter?'reposts':requestedTab;
+ const external=hasExternalActivity(postId);
+ const {tab}=postActivitySelection(postId,params);
  const sort=params.get('sort')==='latest'?'latest':'top';const {user:me}=useAuth();
+ const queryClient=useQueryClient();
  const [users,setUsers]=useState<User[]>([]);const [quotes,setQuotes]=useState<PostWithAuthor[]>([]);
  const [loading,setLoading]=useState(true);const [failed,setFailed]=useState(false);const [pages,setPages]=useState(1);const [hasMore,setHasMore]=useState(false);
  const nextPage=useRef<HTMLDivElement>(null);
  const activityCursor=useRef<ActivityCursor>();
- useEffect(()=>{activityCursor.current=undefined;setHasMore(false);setPages(1);setLoading(true);setUsers([]);setQuotes([]);},[postId,replyId,tab,sort]);
+ useEffect(()=>{activityCursor.current=undefined;setHasMore(false);setPages(1);setLoading(true);setUsers([]);setQuotes([]);},[postId,replyId,tab,sort,me?.id]);
  useEffect(()=>{
   let cancelled=false;let revision=0;const controller=new AbortController();setLoading(true);setFailed(false);if(pages===1){setUsers([]);setQuotes([]);}
   const refresh=async()=>{
    const request=++revision;
    try{
     if(external){
-     const result=await getExternalPostActivity(postId,tab,sort,pages===1?undefined:activityCursor.current,controller.signal);
-     if(!cancelled&&request===revision){activityCursor.current=result.next;setQuotes(previous=>[...new Map((pages===1?result.posts:[...previous,...result.posts]).map(post=>[post.id,post])).values()]);setUsers(previous=>[...new Map((pages===1?result.users:[...previous,...result.users]).map(user=>[user.id,user])).values()]);setHasMore(!!result.next&&(result.posts.length>0||result.users.length>0));}
+     const previous=pages===1?undefined:activityCursor.current;
+     const showPartial=(result:{posts:PostWithAuthor[];users:User[]})=>{if(cancelled||request!==revision)return;setQuotes(old=>[...new Map((pages===1?result.posts:[...old,...result.posts]).map(post=>[post.id,post])).values()]);setUsers(old=>[...new Map((pages===1?result.users:[...old,...result.users]).map(user=>[user.id,user])).values()]);};
+     const result=await queryClient.fetchQuery({queryKey:['post-activity',me?.id,postId,tab,sort,pages,previous?.remote,previous?.localPage],queryFn:({signal})=>getExternalPostActivity(postId,tab,sort,previous,AbortSignal.any([controller.signal,signal]),showPartial),staleTime:30000,gcTime:300000,retry:false});
+     if(!cancelled&&request===revision){activityCursor.current=result.next;setQuotes(previous=>[...new Map((pages===1?result.posts:[...previous,...result.posts]).map(post=>[post.id,post])).values()]);setUsers(previous=>[...new Map((pages===1?result.users:[...previous,...result.users]).map(user=>[user.id,user])).values()]);setHasMore(!!result.next);}
     }else if(tab==='quotes'){
      const result=await getPostQuotes(postId,replyId,sort,pages-1,communityId);
      if(!cancelled&&request===revision){setQuotes(previous=>pages===1?result:[...previous,...result]);setHasMore(result.length===20);}
@@ -2314,7 +2310,7 @@ function PostActivity(){
    .on('postgres_changes',{event:'INSERT',schema:'public',table:'comment_likes',filter:`comment_id=eq.${replyId}`},refresh)
    .on('postgres_changes',{event:'DELETE',schema:'public',table:'comment_likes'},refresh).subscribe(status=>{if(status==='SUBSCRIBED')void refresh();}):null;
   return()=>{cancelled=true;controller.abort();if(channel)void supabase.removeChannel(channel);};
- },[postId,replyId,tab,sort,pages]);
+ },[postId,replyId,tab,sort,pages,me?.id,queryClient]);
  useEffect(()=>{
   const sentinel=nextPage.current;if(!sentinel||!hasMore||loading||failed)return;
   let requested=false;
@@ -2323,11 +2319,7 @@ function PostActivity(){
  },[hasMore,loading,failed]);
  const empty=tab==='quotes'?'まだ引用はありません':tab==='reposts'?'まだリポストはありません':'まだいいねはありません';
  return <div className="post-activity-page" data-lime-post-activity>
-  {visibleTabs.length>0&&<div role="tablist" aria-label="ポストアクティビティ" className="post-activity-tabs">
-   {visibleTabs.map(({id,label})=><button key={id} type="button" role="tab" id={`activity-tab-${id}`} aria-selected={tab===id} aria-controls="activity-list" onClick={()=>{setPages(1);setParams(previous=>{const next=new URLSearchParams(previous);next.set('tab',id);return next;});}}><span>{label}</span></button>)}
-   <span aria-hidden="true" className="post-activity-tab-indicator" style={{width:`${100/visibleTabs.length}%`,transform:`translateX(${visibleTabs.findIndex(item=>item.id===tab)*100}%)`}}/>
-  </div>}
-  <div key={`${postId}:${replyId}:${tab}:${sort}:${loading&&!quotes.length&&!users.length?'pending':'ready'}`} className="post-activity-panel" id="activity-list" role={twitter?'region':'tabpanel'} aria-label={twitter?'リポスト一覧':undefined} aria-labelledby={twitter?undefined:`activity-tab-${tab}`} aria-busy={loading}>
+  <div key={`${postId}:${replyId}:${tab}:${sort}:${loading&&!quotes.length&&!users.length?'pending':'ready'}`} className="post-activity-panel" id="activity-list" role="tabpanel" aria-labelledby={`activity-tab-${tab}`} aria-busy={loading}>
    {failed?<p role="alert" className="px-4 py-12 text-center text-sm text-muted-foreground">アクティビティの読み込みに失敗しました。</p>:loading&&!quotes.length&&!users.length?<div role="status" aria-label="読み込み中">
     {tab==='quotes'?Array.from({length:3},(_,index)=><PostCardSkeleton key={index}/>):Array.from({length:3},(_,index)=><div key={index} className="post-activity-user" aria-hidden="true"><Skeleton className="h-11 w-11 shrink-0 rounded-full"/><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><div className="space-y-2"><Skeleton className="h-4 w-28 rounded-full"/><Skeleton className="h-3 w-20 rounded-full"/></div><Skeleton className="h-10 w-24 shrink-0 rounded-full"/></div><Skeleton className="mt-3 h-3 w-4/5 rounded-full"/></div></div>)}
    </div>:tab==='quotes'&&quotes.length?quotes.map(post=><PostCard key={post.id} post={post}/>):users.length?users.map(user=><div key={user.id} className="post-activity-user">
@@ -2429,10 +2421,7 @@ function Share() {
   );
 }
 
-export { PostDetail as default };
-export { ReplyDetail };
-export { PostActivity };
-export { Share };
+export { PostDetail as default,PostActivity,ReplyDetail,Share };
 
 
 // PostActivitySummary

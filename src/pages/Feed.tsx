@@ -1,84 +1,105 @@
-import { FeedPullRefreshRegion } from '@/components/feed/FeedPullRefreshRegion';
-import { isIosPwa } from "@/lib/utils";
-import { useTrendViews } from "@/hooks/useTopics";
-import { readTrendViews, recordTrendDeliveries } from "@/hooks/useTopics";
-import { createTwitterTrendCursor, getTwitterTrendPage, type TwitterTrendCursor } from "@/api/search-news";
-import { SuspensionNotice } from "@/components/layout/AppLayout";
-
-import {isTimelinePost,isLimeNoteTimelinePost,showTimelineEmpty} from "@/lib/utils";
-import { useListFeed } from "@/hooks/useTopics";
-import { useTopicFeed } from "@/hooks/useTopics";
-import { isFeedTabValue, feedTabTopic, useTimelineTabs, type FeedTabValue } from "@/components/feed/TimelineTabBar";
-import { Sparkles, Loader2, ArrowUp } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
-import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
-import { useInView } from 'react-intersection-observer';
-import { useQuery,useQueryClient } from '@tanstack/react-query';
-import {getTopicPreferences,topicsKey} from '@/api/topics';
-import { recommendationIdentity, recommendationFingerprint } from "@/lib/recommendations";
-import {useAuth} from '@/hooks/useAuth';
-import { PostComposer } from '@/components/feed/PostComposer';
-import { PostCard } from '@/components/feed/PostCard';
-import { PostCardSkeleton } from "@/components/feed/PostPoll";
-import { useTimelineContinuation } from "@/hooks/useRecommendedFeed";
-import { useTimelineFeed } from "@/hooks/useFeed";
-import {useJoinedCommunities} from '@/hooks/useCommunities';
-const CommunityTimeline=lazy(()=>import('./Communities').then(m=>({default:m.CommunityPostFeed})));
-import { useIsPWA, TIMELINE_PAGINATION_MARGIN } from "@/hooks/useViewportWidth";
-import { supabase } from '@/lib/supabase';
 import { getPostById } from '@/api/posts';
-import type { PostWithAuthor } from '@/types';
+import { createTwitterTrendCursor,getTwitterTrendPage,type TwitterTrendCursor } from "@/api/search-news";
+import { getTopicPreferences,topicsKey } from '@/api/topics';
+import { SuspensionNotice } from "@/components/AppLayout";
+import { Avatar,AvatarFallback,AvatarImage } from '@/components/avatar';
+import { useJoinedCommunities } from "@/components/Community";
+import { PostCard } from '@/components/PostCard';
+import { PostComposer } from '@/components/PostComposer';
+import { PostCardSkeleton } from "@/components/PostPoll";
+import { feedTabTopic,isFeedTabValue,useTimelineTabs,type FeedTabValue } from "@/components/TimelineTabBar";
+import { useAuth } from '@/hooks/useAuth';
+import { readTrendViews,recordTrendDeliveries,useListFeed,useTimelineFeed,useTopicFeed,useTrendViews } from "@/hooks/useFeed";
+import { isPagePullBlocked,TIMELINE_PAGINATION_MARGIN,useIsPWA } from "@/hooks/useViewportWidth";
+import { useAppBackgroundMode } from "@/lib/appearance";
 import {
-  mergePostsByCreatedAt,
+mergePostsByCreatedAt,
 } from '@/lib/bluesky';
+import { recommendationFingerprint,recommendationIdentity } from "@/lib/recommendations";
+import { supabase } from '@/lib/supabase';
+import { isIosPwa,isLimeNoteTimelinePost,isTimelinePost,showTimelineEmpty } from "@/lib/utils";
+import type { PostWithAuthor } from '@/types/index';
+import { useQuery,useQueryClient } from '@tanstack/react-query';
+import { ArrowDown,ArrowUp,Loader2,Sparkles } from 'lucide-react';
+import { lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type RefObject } from "react";
+import { createPortal } from 'react-dom';
+import { useInView } from 'react-intersection-observer';
 
-
-function getRelativeLuminance(r: number, g: number, b: number) {
-  const [rs, gs, bs] = [r, g, b].map((value) => {
-    const v = value / 255;
-    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  });
-
-  return 0.2126 * rs + 0.7152 * gs + 0.0722 * bs;
+// useTimelineContinuation
+/** Keep paging a visible bottom without overlapping reads. Empty source bursts
+ * are paused by the feed and require one new gesture to try again. */
+function useTimelineContinuation({enabled,inView,hasNextPage,isFetching,isFetchNextPageError,automaticPaused,scrollIntent,pageCount,fetchNextPage}:{
+ enabled:boolean;inView:boolean;hasNextPage:boolean;isFetching:boolean;isFetchNextPageError:boolean;
+ automaticPaused:boolean;scrollIntent:number;pageCount:number;fetchNextPage:(options:{cancelRefetch:boolean})=>Promise<unknown>;
+}) {
+ const consumedIntent=useRef(0);
+ useEffect(()=>{
+  if(!enabled||!inView||!hasNextPage||isFetching)return;
+  if((automaticPaused||isFetchNextPageError)&&scrollIntent<=consumedIntent.current)return;
+  consumedIntent.current=scrollIntent;
+  void fetchNextPage({cancelRefetch:false});
+ // A warmed page may resolve before React publishes isFetching=true.
+ // Its page count still advances, so the visible bottom must be rechecked.
+ },[enabled,inView,hasNextPage,isFetching,isFetchNextPageError,automaticPaused,scrollIntent,pageCount,fetchNextPage]);
 }
 
-function getTimelineThemeFromImageStats({
-  averageLuminance,
-  medianLuminance,
-  lowerQuartileLuminance,
-  brightRatio,
-  darkRatio,
-  veryDarkRatio,
-}: {
-  averageLuminance: number;
-  medianLuminance: number;
-  lowerQuartileLuminance: number;
-  brightRatio: number;
-  darkRatio: number;
-  veryDarkRatio: number;
-}): 'light' | 'dark' {
-  /*
-    タイムライン全体のテーマ判定。
-    以前の判定は「写真っぽい背景を原則dark」に寄せすぎて、白壁・淡色背景までdarkになっていた。
-    ここでは平均だけでなく、中央値と下位25%を見る。
-    つまり「画面の大半が明るいか」「暗い部分がどれくらい混ざっているか」で決める。
-  */
-  const clearlyLightBackground =
-    lowerQuartileLuminance >= 0.58 ||
-    (medianLuminance >= 0.70 && darkRatio <= 0.18) ||
-    (averageLuminance >= 0.68 && brightRatio >= 0.50 && darkRatio <= 0.24 && veryDarkRatio <= 0.08);
-
-  return clearlyLightBackground ? 'light' : 'dark';
+const THRESHOLD=58;
+/** Accept pulls across the timeline except its tabs; expand only the feed content. */
+ function FeedPullRefreshRegion({enabled,onRefresh,children}:{enabled:boolean;onRefresh:()=>Promise<void>;children:ReactNode}) {
+  const region=useRef<HTMLDivElement>(null);
+  const refresh=useRef(onRefresh);refresh.current=onRefresh;
+  const drag=useRef({active:false,x:0,y:0,distance:0,busy:false});
+  const [distance,setDistance]=useState(0);
+  const [refreshing,setRefreshing]=useState(false);
+  const mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  useEffect(()=>{
+    const element=region.current;if(!enabled||!element)return;
+    const html=document.documentElement,body=document.body;
+    const previousHtml=html.style.overscrollBehaviorY,previousBody=body.style.overscrollBehaviorY;
+    html.style.overscrollBehaviorY='contain';body.style.overscrollBehaviorY='contain';
+    const clear=()=>{drag.current.active=false;drag.current.distance=0;if(mounted.current&&!drag.current.busy)setDistance(0);};
+    const atTop=()=>Math.max(window.scrollY,html.scrollTop,body.scrollTop)<=2;
+    const start=(event:TouchEvent)=>{
+      clear();
+      const target=event.target instanceof Element?event.target:null;
+      if(drag.current.busy||event.touches.length!==1||!atTop()||isPagePullBlocked()||target?.closest('[role="tablist"], [role="tab"], [data-lime-timeline-tabs], [data-lime-feed-tab-row], [data-lime-desktop-feed-tabs]'))return;
+      const point=event.touches[0];Object.assign(drag.current,{active:true,x:point.clientX,y:point.clientY});
+    };
+    const move=(event:TouchEvent)=>{
+      if(!drag.current.active)return;
+      if(event.touches.length!==1||!atTop()||isPagePullBlocked()){clear();return;}
+      const point=event.touches[0],dy=point.clientY-drag.current.y,dx=point.clientX-drag.current.x;
+      if(Math.abs(dx)>Math.abs(dy)&&Math.abs(dx)>8){clear();return;}
+      if(dy<=0){drag.current.distance=0;setDistance(0);return;}
+      if(event.cancelable)event.preventDefault();
+      const next=Math.min(dy*.6,320);drag.current.distance=next;setDistance(next);
+    };
+    const end=()=>{
+      if(!drag.current.active)return;
+      if(isPagePullBlocked()||drag.current.distance<THRESHOLD){clear();return;}
+      drag.current.active=false;drag.current.busy=true;setRefreshing(true);setDistance(56);
+      void Promise.resolve().then(()=>refresh.current()).catch(error=>console.debug('Feed refresh unavailable',error)).finally(()=>{
+        drag.current.busy=false;drag.current.distance=0;if(mounted.current){setRefreshing(false);setDistance(0);}
+      });
+    };
+    window.addEventListener('touchstart',start,{passive:true});window.addEventListener('touchmove',move,{passive:false});window.addEventListener('touchend',end);window.addEventListener('touchcancel',clear);
+    return()=>{
+      clear();html.style.overscrollBehaviorY=previousHtml;body.style.overscrollBehaviorY=previousBody;
+      window.removeEventListener('touchstart',start);window.removeEventListener('touchmove',move);window.removeEventListener('touchend',end);window.removeEventListener('touchcancel',clear);
+    };
+  },[enabled]);
+  return <div ref={region} data-lime-feed-pull-region>
+    {enabled&&<div data-lime-feed-pull-indicator className="pointer-events-none flex items-end justify-center overflow-hidden text-muted-foreground" style={{height:distance,transition:drag.current.active?'none':'height 180ms ease-out'}}>
+      {distance>0&&<span role="status" aria-label={refreshing?'更新中':distance>=THRESHOLD?'離して更新':'引っ張って更新'} className="flex h-14 w-full items-center justify-center">
+        {refreshing?<Loader2 aria-hidden="true" className="h-6 w-6 animate-spin text-primary"/>:distance>=THRESHOLD?<ArrowUp aria-hidden="true" className="h-6 w-6"/>:<ArrowDown aria-hidden="true" className="h-6 w-6"/>}
+      </span>}
+    </div>}
+    <div className="space-y-5">{children}</div>
+  </div>;
 }
+const CommunityTimeline=lazy(()=>import('./Communities').then(m=>({default:m.CommunityPostFeed})));
 
-
-type TimelineVisualDesignCache = {
-  hasHydrated: boolean;
-  backgroundUrl: string | null;
-  theme: 'light' | 'dark';
-  themeSourceUrl: string | null;
-};
 
 // ホームは時系列・フォロー中・Twitterの人気投稿・リスト・トピックで構成する。
 type FeedTab = FeedTabValue;
@@ -116,12 +137,12 @@ const insertPostAtLocalFeedHead = (current: PostWithAuthor[], post: PostWithAuth
   return [post, ...current].slice(0, 12);
 };
 
-export function collectTimelineNoticePosts(current: PostWithAuthor[], post: PostWithAuthor, viewerId: string | null) {
+ function collectTimelineNoticePosts(current: PostWithAuthor[], post: PostWithAuthor, viewerId: string | null) {
   if (post.userId === viewerId || post.author.id === viewerId || current.some(item => item.id === post.id)) return current;
   return [post, ...current].slice(0, 12);
 }
 
-export function TimelineNewPostsNotice({posts, anchor, onShow}: {posts: PostWithAuthor[]; anchor: RefObject<HTMLDivElement>; onShow: () => void}) {
+ function TimelineNewPostsNotice({posts, anchor, onShow}: {posts: PostWithAuthor[]; anchor: RefObject<HTMLDivElement>; onShow: () => void}) {
   const [position, setPosition] = useState<{left: number; top: number; width: number} | null>(null);
   const authors = posts.map(post => post.author).filter((author, index, all) => all.findIndex(item => item.id === author.id) === index).slice(0, 3);
   useLayoutEffect(() => {
@@ -210,44 +231,8 @@ const fetchRealtimePostById = async (postId: string) => {
   return null;
 };
 
-// SPA内でホームから別ページへ移動して戻ってきた時だけ使う、Feed専用のメモリキャッシュ。
-// ページ再読み込みではJS実行環境ごと破棄されるため、通常通りSupabaseと画像判定から読み直す。
-const timelineVisualDesignCache: TimelineVisualDesignCache = {
-  hasHydrated: false,
-  backgroundUrl: null,
-  theme: 'dark',
-  themeSourceUrl: null,
-};
-
-function readCachedTimelineDesignForReturnNavigation() {
-  if (!timelineVisualDesignCache.hasHydrated) return null;
-
-  // Settings画面で背景を変更してから戻ったケースだけ、同一SPAセッション中のlocalStorage差分を拾う。
-  // ハードリロード時は hasHydrated=false なので、ここは使われない。
-  if (typeof window !== 'undefined') {
-    const storedUrl = localStorage.getItem('lime_timeline_background_url');
-    const storedEnabled =
-      localStorage.getItem('lime_timeline_background_enabled') === 'true' || Boolean(storedUrl);
-    const storedTheme = localStorage.getItem('lime_timeline_visual_theme') === 'light' ? 'light' : 'dark';
-
-    if (storedEnabled && storedUrl && storedUrl !== timelineVisualDesignCache.backgroundUrl) {
-      timelineVisualDesignCache.backgroundUrl = storedUrl;
-      timelineVisualDesignCache.theme = storedTheme;
-      timelineVisualDesignCache.themeSourceUrl = null;
-    }
-
-    if (!storedEnabled && timelineVisualDesignCache.backgroundUrl) {
-      timelineVisualDesignCache.backgroundUrl = null;
-      timelineVisualDesignCache.theme = 'dark';
-      timelineVisualDesignCache.themeSourceUrl = null;
-    }
-  }
-
-  return timelineVisualDesignCache;
-}
-
 /** Keep one playing post mounted without rendering all posts between it and the viewport. */
-export function timelineRenderSegments(start: number, end: number, length: number, playingIndex = -1) {
+ function timelineRenderSegments(start: number, end: number, length: number, playingIndex = -1) {
   const ranges = [{ start, end }];
   if (playingIndex >= 0 && playingIndex < length && (playingIndex < start || playingIndex >= end)) ranges.push({ start: playingIndex, end: playingIndex + 1 });
   ranges.sort((a, b) => a.start - b.start);
@@ -266,30 +251,11 @@ export default function Feed() {
   const {user}=useAuth();
   const visibleTabOrder=useTimelineTabs(user?.id).map(tab=>tab.value);
   const [activeTab, setActiveTab] = useState<FeedTab>(() => readStoredActiveFeedTab());
-  const [timelineBackgroundUrl, setTimelineBackgroundUrl] = useState<string | null>(() => {
-    const cachedDesign = readCachedTimelineDesignForReturnNavigation();
-    return cachedDesign?.backgroundUrl ?? null;
-  });
-  const [timelineTheme, setTimelineTheme] = useState<'light' | 'dark'>(() => {
-    const cachedDesign = readCachedTimelineDesignForReturnNavigation();
-    return cachedDesign?.theme ?? 'dark';
-  });
-
   const queryClient = useQueryClient();
   const isPWA = useIsPWA();
   const [isMobile, setIsMobile] = useState(false);
   const isMobileRef = useRef(false);
   const resizeRafRef = useRef<number | null>(null);
-  const [initialMobileBackgroundFrame] = useState(() => {
-    if (typeof window === 'undefined') {
-      return { width: 0, height: 0 };
-    }
-
-    return {
-      width: Math.ceil(window.innerWidth),
-      height: Math.ceil(window.innerHeight),
-    };
-  });
   const isPWAMobile = isPWA && isMobile;
 
   const feedRootRef = useRef<HTMLDivElement>(null);
@@ -526,39 +492,39 @@ export default function Feed() {
   useEffect(() => {
     let cancelled = false;
 
+    let followingRead=0;
     const loadFollowingState = async () => {
+      const request=++followingRead;
       const currentUserId = user?.id ?? null;
+      if(currentUserIdRef.current!==currentUserId)followedUserIdsRef.current=new Set();
       currentUserIdRef.current = currentUserId;
-      followedUserIdsRef.current = new Set();
 
       if (!currentUserId) return;
 
-      const { data: follows, error } = await supabase
-        .from('follows')
-        .select('followee_id')
-        .eq('follower_id', currentUserId);
-
-      if (cancelled) return;
-
-      if (error) {
-        console.error('Fetch following users for realtime feed failed:', error);
-        followedUserIdsRef.current = new Set();
-        return;
+      const ids=new Set<string>();
+      for(let offset=0;!cancelled;offset+=1000){
+        const {data,error}=await supabase.from('follows').select('followee_id')
+          .eq('follower_id',currentUserId).eq('approved',true).not('followee_id','is',null)
+          .order('followee_id').range(offset,offset+999);
+        if(cancelled||request!==followingRead)return;
+        if(error){console.error('Fetch following users for realtime feed failed:',error);return;}
+        for(const row of data??[])if(row.followee_id)ids.add(row.followee_id);
+        if((data?.length??0)<1000)break;
       }
-
-      followedUserIdsRef.current = new Set(
-        (follows ?? [])
-          .map((follow) => follow.followee_id)
-          .filter((id): id is string => Boolean(id))
-      );
+      if(!cancelled&&request===followingRead)followedUserIdsRef.current=ids;
     };
 
-    loadFollowingState();
-
+    void loadFollowingState();
+    const channel=user?.id?supabase.channel(`feed-following-${user.id}`)
+      .on('postgres_changes',{event:'*',schema:'public',table:'follows',filter:`follower_id=eq.${user.id}`},()=>{
+        void loadFollowingState();
+        void queryClient.invalidateQueries({queryKey:['feed','following']});
+      }).subscribe():null;
     return () => {
       cancelled = true;
+      if(channel)void supabase.removeChannel(channel);
     };
-  }, [user?.id]);
+  }, [user?.id,queryClient]);
 
   const addPostToTab = useCallback((targetTab: 'all' | 'following', post: PostWithAuthor) => {
     const scrollPosition = targetTab === activeFeedTabForScrollRef.current ? window.scrollY : feedTabScrollPositionsRef.current[targetTab] ?? 0;
@@ -604,235 +570,6 @@ export default function Feed() {
     }
   }, [addPostToTab]);
   useEffect(() => {
-    const cachedDesign = readCachedTimelineDesignForReturnNavigation();
-    if (cachedDesign) {
-      setTimelineBackgroundUrl(cachedDesign.backgroundUrl);
-      setTimelineTheme(cachedDesign.theme);
-      return;
-    }
-
-    let cancelled = false;
-
-    const fetchTimelineBackground = async () => {
-      try {
-        const { data: authData, error: authError } = await supabase.auth.getUser();
-        if (authError) throw authError;
-
-        const currentUser = authData.user;
-        if (!currentUser) {
-          if (!cancelled) {
-            timelineVisualDesignCache.hasHydrated = true;
-            timelineVisualDesignCache.backgroundUrl = null;
-            timelineVisualDesignCache.theme = 'dark';
-            timelineVisualDesignCache.themeSourceUrl = null;
-            setTimelineBackgroundUrl(null);
-          }
-          return;
-        }
-
-        const { data: profile, error } = await supabase
-          .from('profiles')
-          .select('timeline_background_url')
-          .eq('id', currentUser.id)
-          .maybeSingle();
-
-        if (error) throw error;
-
-        if (!cancelled) {
-          const nextBackgroundUrl = (profile?.timeline_background_url as string | null) ?? null;
-          timelineVisualDesignCache.hasHydrated = true;
-          timelineVisualDesignCache.backgroundUrl = nextBackgroundUrl;
-          if (!nextBackgroundUrl) {
-            timelineVisualDesignCache.theme = 'dark';
-            timelineVisualDesignCache.themeSourceUrl = null;
-          }
-          setTimelineBackgroundUrl(nextBackgroundUrl);
-        }
-      } catch (err) {
-        console.error('Fetch timeline background error:', err);
-        if (!cancelled) {
-          timelineVisualDesignCache.hasHydrated = true;
-          timelineVisualDesignCache.backgroundUrl = null;
-          timelineVisualDesignCache.theme = 'dark';
-          timelineVisualDesignCache.themeSourceUrl = null;
-          setTimelineBackgroundUrl(null);
-        }
-      }
-    };
-
-    fetchTimelineBackground();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    const previous = {
-      backgroundImage: document.body.style.backgroundImage,
-      backgroundSize: document.body.style.backgroundSize,
-      backgroundPosition: document.body.style.backgroundPosition,
-      backgroundRepeat: document.body.style.backgroundRepeat,
-      backgroundAttachment: document.body.style.backgroundAttachment,
-    };
-
-    if (timelineBackgroundUrl) {
-      const safeBackgroundUrl = `url("${timelineBackgroundUrl}")`;
-
-      if (isMobile) {
-        // iPhone PWA では body の background-attachment: fixed / background-size 計算が不安定になる。
-        // モバイルは元コードと同じく、body 背景を使わず JSX 側の fixed レイヤーで固定表示する。
-        document.body.style.backgroundImage = 'none';
-        document.body.style.backgroundSize = '';
-        document.body.style.backgroundPosition = '';
-        document.body.style.backgroundRepeat = '';
-        document.body.style.backgroundAttachment = '';
-      } else {
-        document.body.style.backgroundImage = safeBackgroundUrl;
-        document.body.style.backgroundSize = 'cover';
-        document.body.style.backgroundPosition = 'center';
-        document.body.style.backgroundRepeat = 'no-repeat';
-        document.body.style.backgroundAttachment = 'fixed';
-      }
-    }
-
-    return () => {
-      document.body.style.backgroundImage = previous.backgroundImage;
-      document.body.style.backgroundSize = previous.backgroundSize;
-      document.body.style.backgroundPosition = previous.backgroundPosition;
-      document.body.style.backgroundRepeat = previous.backgroundRepeat;
-      document.body.style.backgroundAttachment = previous.backgroundAttachment;
-    };
-  }, [timelineBackgroundUrl, isMobile]);
-
-  useEffect(() => {
-    if (!timelineBackgroundUrl) {
-      timelineVisualDesignCache.hasHydrated = true;
-      timelineVisualDesignCache.backgroundUrl = null;
-      timelineVisualDesignCache.theme = 'dark';
-      timelineVisualDesignCache.themeSourceUrl = null;
-      setTimelineTheme('dark');
-      return;
-    }
-
-    if (
-      timelineVisualDesignCache.hasHydrated &&
-      timelineVisualDesignCache.backgroundUrl === timelineBackgroundUrl &&
-      timelineVisualDesignCache.themeSourceUrl === timelineBackgroundUrl
-    ) {
-      setTimelineTheme(timelineVisualDesignCache.theme);
-      return;
-    }
-
-    let cancelled = false;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = timelineBackgroundUrl;
-
-    img.onload = () => {
-      if (cancelled || !img.naturalWidth || !img.naturalHeight) return;
-
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) {
-        setTimelineTheme('dark');
-        return;
-      }
-
-      // 背景全体の平均ではなく、複数点をざっくり見て「タイムラインとして読みやすい面」を決める。
-      // 1px平均だけだと空/海/山の一部に引っ張られるので、低解像度に潰して平均輝度を見る。
-      canvas.width = 48;
-      canvas.height = 48;
-
-      try {
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        const luminances: number[] = [];
-        let luminanceSum = 0;
-        let count = 0;
-        let brightPixels = 0;
-        let darkPixels = 0;
-        let veryDarkPixels = 0;
-
-        for (let i = 0; i < data.length; i += 4) {
-          const alpha = data[i + 3] / 255;
-          if (alpha < 0.1) continue;
-
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          const lum = getRelativeLuminance(r, g, b);
-
-          luminances.push(lum);
-          luminanceSum += lum;
-          count += 1;
-
-          if (lum >= 0.68) brightPixels += 1;
-          if (lum <= 0.30) darkPixels += 1;
-          if (lum <= 0.16) veryDarkPixels += 1;
-        }
-
-        if (!cancelled) {
-          luminances.sort((a, b) => a - b);
-
-          const pick = (ratio: number) => {
-            if (luminances.length === 0) return 0.5;
-            const index = Math.min(luminances.length - 1, Math.max(0, Math.floor((luminances.length - 1) * ratio)));
-            return luminances[index];
-          };
-
-          const averageLuminance = count > 0 ? luminanceSum / count : 0.5;
-          const medianLuminance = pick(0.5);
-          const lowerQuartileLuminance = pick(0.25);
-          const brightRatio = count > 0 ? brightPixels / count : 0;
-          const darkRatio = count > 0 ? darkPixels / count : 0;
-          const veryDarkRatio = count > 0 ? veryDarkPixels / count : 0;
-
-          const nextTheme = getTimelineThemeFromImageStats({
-            averageLuminance,
-            medianLuminance,
-            lowerQuartileLuminance,
-            brightRatio,
-            darkRatio,
-            veryDarkRatio,
-          });
-
-          timelineVisualDesignCache.hasHydrated = true;
-          timelineVisualDesignCache.backgroundUrl = timelineBackgroundUrl;
-          timelineVisualDesignCache.theme = nextTheme;
-          timelineVisualDesignCache.themeSourceUrl = timelineBackgroundUrl;
-          setTimelineTheme(nextTheme);
-        }
-      } catch (error) {
-        console.warn('Timeline luminance sampling failed:', error);
-        if (!cancelled) {
-          timelineVisualDesignCache.hasHydrated = true;
-          timelineVisualDesignCache.backgroundUrl = timelineBackgroundUrl;
-          timelineVisualDesignCache.theme = 'dark';
-          timelineVisualDesignCache.themeSourceUrl = timelineBackgroundUrl;
-          setTimelineTheme('dark');
-        }
-      }
-    };
-
-    img.onerror = () => {
-      if (!cancelled) {
-        timelineVisualDesignCache.hasHydrated = true;
-        timelineVisualDesignCache.backgroundUrl = timelineBackgroundUrl;
-        timelineVisualDesignCache.theme = 'dark';
-        timelineVisualDesignCache.themeSourceUrl = timelineBackgroundUrl;
-        setTimelineTheme('dark');
-      }
-    };
-
-    return () => {
-      cancelled = true;
-    };
-  }, [timelineBackgroundUrl]);
-
-
-  useEffect(() => {
     return () => {
       const postList = postListRef.current;
       if (postList instanceof HTMLDivElement) {
@@ -849,85 +586,6 @@ export default function Feed() {
         window.clearTimeout(feedTabAnimationTimerRef.current);
         feedTabAnimationTimerRef.current = null;
       }
-    };
-  }, []);
-
-  useEffect(() => {
-    const hasBackground = Boolean(timelineBackgroundUrl);
-    const payload = {
-      theme: timelineTheme,
-      hasTimelineBackground: hasBackground,
-      url: timelineBackgroundUrl ?? '',
-    };
-
-    timelineVisualDesignCache.hasHydrated = true;
-    timelineVisualDesignCache.backgroundUrl = timelineBackgroundUrl;
-    timelineVisualDesignCache.theme = timelineTheme;
-    if (!timelineBackgroundUrl) {
-      timelineVisualDesignCache.themeSourceUrl = null;
-    }
-
-    localStorage.setItem('lime_timeline_visual_theme', timelineTheme);
-    localStorage.setItem('lime_timeline_background_enabled', String(hasBackground));
-
-    if (timelineBackgroundUrl) {
-      localStorage.setItem('lime_timeline_background_url', timelineBackgroundUrl);
-    } else {
-      localStorage.removeItem('lime_timeline_background_url');
-    }
-
-    window.dispatchEvent(
-      new CustomEvent('timeline-visual-theme-changed', {
-        detail: payload,
-      })
-    );
-
-    if ('BroadcastChannel' in window) {
-      const channel = new BroadcastChannel('timeline-visual-theme');
-      channel.postMessage(payload);
-      channel.close();
-    }
-  }, [timelineBackgroundUrl, timelineTheme]);
-
-  useEffect(() => {
-    const handleBackgroundChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ url?: string | null; theme?: string; hasTimelineBackground?: boolean }>).detail;
-      const nextUrl = detail?.url ?? null;
-      const nextTheme = detail?.theme === 'light' ? 'light' : 'dark';
-
-      timelineVisualDesignCache.hasHydrated = true;
-      timelineVisualDesignCache.backgroundUrl = nextUrl;
-      timelineVisualDesignCache.theme = nextTheme;
-      timelineVisualDesignCache.themeSourceUrl = null;
-
-      setTimelineBackgroundUrl(nextUrl);
-      setTimelineTheme(nextTheme);
-    };
-
-    window.addEventListener('timeline-background-changed', handleBackgroundChanged as EventListener);
-
-    let channel: BroadcastChannel | null = null;
-    if ('BroadcastChannel' in window) {
-      channel = new BroadcastChannel('timeline-background');
-      channel.onmessage = (event) => {
-        const data = event.data as { url?: string | null; theme?: string } | undefined;
-        if (!data) return;
-        const nextUrl = data.url ?? null;
-        const nextTheme = data.theme === 'light' ? 'light' : 'dark';
-
-        timelineVisualDesignCache.hasHydrated = true;
-        timelineVisualDesignCache.backgroundUrl = nextUrl;
-        timelineVisualDesignCache.theme = nextTheme;
-        timelineVisualDesignCache.themeSourceUrl = null;
-
-        setTimelineBackgroundUrl(nextUrl);
-        setTimelineTheme(nextTheme);
-      };
-    }
-
-    return () => {
-      window.removeEventListener('timeline-background-changed', handleBackgroundChanged as EventListener);
-      channel?.close();
     };
   }, []);
 
@@ -1233,11 +891,6 @@ export default function Feed() {
   // dispatchされるので、ここではタブごとのスクロール位置を記憶・復元しながらactiveTabを更新する。
   // 別タブへの切り替えでページ最上部へ強制移動はしない。
   useEffect(() => {
-    const restorePendingScrollPosition = () => {
-      const target = pendingFeedTabScrollRestoreRef.current;
-      if (target === null) return;
-      window.scrollTo({ top: target, behavior: 'auto' });
-    };
 
     const handleActiveFeedTabChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ tab?: string }>).detail;
@@ -1342,19 +995,22 @@ export default function Feed() {
   const [playingYouTubePost, setPlayingYouTubePost] = useState<string | null>(null);
   useEffect(() => {
     let playingKey: string | undefined;
+    let playingElement: Element | undefined;
     setPlayingYouTubePost(null);
     const play = (event: Event) => {
-      const detail = (event as CustomEvent<{ kind?: string; key?: string; element?: HTMLIFrameElement }>).detail;
-      if (detail?.kind !== 'youtube' || !detail.element) return;
+      const detail = (event as CustomEvent<{ kind?: string; key?: string; element?: Element }>).detail;
+      if (!detail?.element || !['youtube','html-media'].includes(detail.kind??'')) return;
       for (const [postId, element] of postElementsByIdRef.current) if (element.contains(detail.element)) {
-        playingKey = detail.key;
+        playingKey = detail.kind==='youtube'?detail.key:undefined;
+        playingElement = detail.element;
         setPlayingYouTubePost(postId);
         return;
       }
     };
     const stop = (event: Event) => {
-      if ((event as CustomEvent<{ key?: string }>).detail?.key !== playingKey) return;
-      playingKey = undefined;
+      const detail=(event as CustomEvent<{key?:string;element?:Element}>).detail;
+      if(detail?.element?detail.element!==playingElement:!playingKey||detail?.key!==playingKey)return;
+      playingKey = undefined;playingElement=undefined;
       setPlayingYouTubePost(null);
     };
     window.addEventListener('lime-background-media-play', play);
@@ -1436,7 +1092,7 @@ export default function Feed() {
     postIdsByElementRef.current.clear();
   }, []);
 
-  const hasTimelineBackground = Boolean(timelineBackgroundUrl);
+  const hasTimelineBackground = useAppBackgroundMode();
   const shouldVirtualizePosts = allPosts.length > MIN_VIRTUALIZED_POSTS;
   const postOffsets=useMemo(()=>{
     const offsets=[0];
@@ -1498,10 +1154,10 @@ export default function Feed() {
         className={shouldPlayInitialFloatAnimation&&firstAnimatedPostIds.current?.has(post.id) ? 'animate-float-up' : ''}
         ref={(element) => registerPostElement(post.id, element)}
       >
-        <PostCard post={post} timelineGlass={hasTimelineBackground} onNotInterested={isRankedTab?rankedFeed.dismiss:undefined} />
+        <PostCard post={post} onNotInterested={isRankedTab?rankedFeed.dismiss:undefined} />
       </div>
     ));
-  }), [activeTab, allPosts, rankedFeed.dismiss, hasTimelineBackground, shouldPlayInitialFloatAnimation, virtualRange.end, virtualRange.start, registerPostElement, postOffsets, playingYouTubePost, isRankedTab]);
+  }), [activeTab, allPosts, rankedFeed.dismiss, shouldPlayInitialFloatAnimation, virtualRange.end, virtualRange.start, registerPostElement, postOffsets, playingYouTubePost, isRankedTab]);
 
   const isBusyLoadingMore = activeTab === 'trending'
     ? trendingLoading
@@ -1522,128 +1178,7 @@ export default function Feed() {
     <div
       data-lime-feed-root
       ref={feedRootRef}
-      className={`${
-        hasTimelineBackground
-          ? timelineTheme === 'dark'
-            ? 'pt-4 sm:pt-6 timeline-theme-scope timeline-theme-dark'
-            : 'pt-4 sm:pt-6 timeline-theme-scope timeline-theme-light'
-          : ''
-      }`}
     >
-      {hasTimelineBackground && isMobile && timelineBackgroundUrl && (
-        <div
-          className="pointer-events-none fixed left-0 top-0 z-0 bg-background"
-          style={{
-            width: initialMobileBackgroundFrame.width ? `${initialMobileBackgroundFrame.width}px` : '100vw',
-            height: initialMobileBackgroundFrame.height ? `${initialMobileBackgroundFrame.height}px` : '100vh',
-          }}
-          aria-hidden="true"
-        >
-          <img
-            src={timelineBackgroundUrl}
-            alt=""
-            className="absolute left-0 top-0 h-full w-full object-cover"
-            style={{ objectPosition: 'center center' }}
-            draggable={false}
-            decoding="async"
-          />
-          <div
-            className={`absolute inset-0 ${timelineTheme === 'dark' ? 'bg-black/8' : 'bg-white/0'}`}
-          />
-        </div>
-      )}
-      {hasTimelineBackground && (
-        <style>{`
-          .timeline-theme-scope {
-            color: hsl(var(--foreground));
-          }
-
-          .timeline-theme-dark {
-            --background: 222 47% 7%;
-            --foreground: 210 40% 98%;
-            --card: 222 36% 8%;
-            --card-foreground: 210 40% 98%;
-            --popover: 222 36% 9%;
-            --popover-foreground: 210 40% 98%;
-            --muted: 217 28% 17%;
-            --muted-foreground: 215 24% 82%;
-            --border: 217 18% 28%;
-            --timeline-link: var(--primary);
-          }
-
-          .timeline-theme-light {
-            --background: 0 0% 100%;
-            --foreground: 24 12% 11%;
-            --card: 0 0% 100%;
-            --card-foreground: 24 12% 11%;
-            --popover: 0 0% 100%;
-            --popover-foreground: 24 12% 11%;
-            --muted: 24 16% 92%;
-            --muted-foreground: 24 8% 42%;
-            --border: 24 10% 82%;
-            --timeline-link: var(--primary);
-          }
-
-          .timeline-theme-scope .text-primary {
-            color: hsl(var(--timeline-link)) !important;
-          }
-
-          .timeline-tabs-list {
-            position: relative;
-            gap: 0 !important;
-            border: 0 !important;
-            outline: none !important;
-            box-shadow: none !important;
-          }
-
-          .timeline-tabs-trigger {
-            width: 100% !important;
-            height: 2.25rem !important;
-            min-width: 0 !important;
-            border: 0 !important;
-            outline: none !important;
-            box-shadow: none !important;
-          }
-
-          .timeline-theme-dark .timeline-tabs-list {
-            background: rgba(7, 8, 12, 0.72) !important;
-            color: rgba(255, 255, 255, 0.92) !important;
-          }
-
-          .timeline-theme-dark .timeline-tabs-trigger {
-            color: rgba(255, 255, 255, 0.54) !important;
-          }
-
-          .timeline-theme-dark .timeline-tabs-trigger[data-state="active"] {
-            background: rgba(255, 255, 255, 0.115) !important;
-            color: rgba(255, 255, 255, 0.96) !important;
-          }
-
-          .timeline-theme-dark .timeline-tabs-trigger[data-state="inactive"]:hover {
-            background: rgba(255, 255, 255, 0.06) !important;
-            color: rgba(255, 255, 255, 0.74) !important;
-          }
-
-          .timeline-theme-light .timeline-tabs-list {
-            background: rgba(255, 255, 255, 0.72) !important;
-            color: rgba(24, 22, 20, 0.88) !important;
-          }
-
-          .timeline-theme-light .timeline-tabs-trigger {
-            color: rgba(24, 22, 20, 0.48) !important;
-          }
-
-          .timeline-theme-light .timeline-tabs-trigger[data-state="active"] {
-            background: rgba(24, 22, 20, 0.10) !important;
-            color: rgba(24, 22, 20, 0.94) !important;
-          }
-
-          .timeline-theme-light .timeline-tabs-trigger[data-state="inactive"]:hover {
-            background: rgba(24, 22, 20, 0.055) !important;
-            color: rgba(24, 22, 20, 0.66) !important;
-          }
-        `}</style>
-      )}
       <FeedPullRefreshRegion enabled={isMobile} onRefresh={refreshVisibleFeed}>
       {isFeedScrolled && !isInitialLoading && (newPostsByTab[activeTab]?.length ?? 0) > 0 && <TimelineNewPostsNotice posts={newPostsByTab[activeTab]!} anchor={feedRootRef} onShow={() => {
         revealNewPosts(activeTab, newPostsByTab[activeTab] ?? []);
@@ -1710,7 +1245,7 @@ export default function Feed() {
       </div>
 
       <div data-lime-feed-composer-row className="relative z-[1]">
-        <fieldset disabled={user?.isSuspended} className={user?.isSuspended ? "min-w-0 opacity-50" : "min-w-0"}><PostComposer key={selectedCommunity??'global'} communityId={selectedCommunity} homeInline timelineInline timelineGlass={hasTimelineBackground} /></fieldset>
+        <fieldset disabled={user?.isSuspended} className={user?.isSuspended ? "min-w-0 opacity-50" : "min-w-0"}><PostComposer key={selectedCommunity??'global'} communityId={selectedCommunity} homeInline timelineInline /></fieldset>
         {user?.isSuspended && <SuspensionNotice />}
       </div>
 
@@ -1737,7 +1272,7 @@ export default function Feed() {
           </div>
         )}
 
-        {showTimelineEmpty(isInitialLoading,isBusyLoadingMore,isError,allPosts.length,activeTab) && (activeTab!=='trending'||!trendingHasMore) && (
+        {showTimelineEmpty(isInitialLoading,isBusyLoadingMore,isError,allPosts.length,activeTab) && (activeTab!=='following'||!hasMoreToLoad) && (activeTab!=='trending'||!trendingHasMore) && (
           <div className="rounded-3xl border border-dashed border-border/50 bg-card/40 p-10 text-center text-muted-foreground">
             {emptyStateMessage}
           </div>

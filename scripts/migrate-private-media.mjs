@@ -2,8 +2,8 @@
  * Cloudinary originals still need deletion and CDN invalidation after review.
  * Environment values are read locally and are never printed or written to logs.
  */
-import {createClient} from '@supabase/supabase-js';
-import {randomUUID} from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
 const apply=process.argv.includes('--apply');
 const url=process.env.SUPABASE_URL,key=process.env.SUPABASE_SERVICE_ROLE_KEY,cloud=process.env.CLOUDINARY_CLOUD_NAME;
 if(!url||!key)throw Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your local environment');

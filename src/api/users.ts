@@ -1,18 +1,13 @@
-import { normalizeProfileWebsite, isValidBirthDate } from "@/lib/profileDetails";
-import { AVATAR_DECORATION_KINDS } from "@/types/index";
-import {rankAccountSearch} from "@/lib/utils";
-import { getPrivateBotPrompt, isAccountReadOnly } from "@/lib/supabase";
-import { randomUUID, getClientName } from "@/lib/utils";
-import { type User, type PostWithAuthor } from "@/types/index";
-import { supabase } from "@/lib/supabase";
-import { fetchBlueskyFollowers, fetchBlueskyFollows, isBlueskyProfileId, searchExternalUsers } from "@/lib/bluesky";
-import { refreshNotificationBadge, dismissNotificationToasts } from "@/App";
-import { type AccountReadContext } from "@/lib/supabase";
-import { getCurrentUserId } from "@/lib/currentUser";
-import { type LiveSpace, type SpaceMember } from "@/components/spaces/SpaceProvider";
-import { recordRecommendationEngagement } from "@/lib/recommendations";
+import { completeSavedPosts,externalLikeSnapshot,isExternalPostId } from "@/api/external-posts";
 import { getPostById } from "@/api/posts";
-import { externalLikeSnapshot, completeSavedPosts, isExternalPostId } from "@/api/external-posts";
+import { dismissNotificationToasts,refreshNotificationBadge } from "@/App";
+import { type LiveSpace,type SpaceMember } from "@/components/SpaceProvider";
+import { fetchBlueskyFollowers,fetchBlueskyFollows,getStoredBlueskySession,getBlueskyBookmarkIds,isBlueskyProfileId,searchExternalUsers,setBlueskyBookmark } from "@/lib/bluesky";
+import { ACTIVE_ACCOUNT_KEY } from "@/lib/savedAccounts";
+import { recordRecommendationEngagement } from "@/lib/recommendations";
+import { getCurrentUserId,getPrivateBotPrompt,isAccountReadOnly,readLimeProStatus,requireLimePro,supabase,type AccountReadContext } from "@/lib/supabase";
+import { getClientName,isValidBirthDate,normalizeProfileWebsite,randomUUID,rankAccountSearch } from "@/lib/utils";
+import { AVATAR_DECORATION_KINDS,type PostWithAuthor,type User } from "@/types/index";
 
 // users
 // users
@@ -670,9 +665,124 @@ async function getBookmarkIds(userId: string): Promise<string[]> {
     if ((data?.length ?? 0) < 1000) return ids;
   }
 }
+/** Recover only IDs confirmed in this incident, using original cached records.
+ * Never invent saved times, read another account's archive, or replace live rows. */
+export async function recoverMissingBookmarks(userId:string,cachedEntries:unknown[]){
+ const check=()=>{if(localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==userId)throw new Error('復元するアカウントが切り替わりました');};
+ check();if(await getCurrentUserId()!==userId)throw new Error('アカウントが切り替わりました');
+ const manifest=await supabase.from('profile_private_settings').select('recovery:account_records->bookmark_recovery_20261027').eq('user_id',userId).maybeSingle();
+ if(manifest.error)throw manifest.error;check();
+ const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
+ const record=manifest.data?.recovery;
+ const recoveryIds=record&&typeof record==='object'&&!Array.isArray(record)?record.ids:undefined;
+ const ids:string[]=Array.isArray(recoveryIds)?recoveryIds.filter(uuid):[];
+ if(!ids.length)return {restored:0,unresolved:0};
+ const targets=new Set(ids),candidates=new Map<string,Record<string,any>>();
+ const accept=(row:Record<string,any>)=>{
+  if(!uuid(row.id)||!targets.has(row.id)||row.user_id!==userId||!Number.isFinite(Date.parse(row.created_at)))return;
+  if([!!row.post_id,!!row.comment_id,!!row.external_id].filter(Boolean).length!==1)return;
+  if(row.post_id&&!uuid(row.post_id)||row.comment_id&&!uuid(row.comment_id)||row.external_id&&!isExternalPostId(row.external_id))return;
+  candidates.set(row.id,{id:row.id,user_id:userId,post_id:row.post_id??null,comment_id:row.comment_id??null,external_id:row.external_id??null,created_at:row.created_at,...(row.external_snapshot?{external_snapshot:row.external_snapshot}:{})});
+ };
+ for(const value of cachedEntries){
+  if(!value||typeof value!=='object')continue;
+  const entry=value as {bookmarkId?:string;savedAt?:string;post?:PostWithAuthor};
+  if(!uuid(entry.bookmarkId)||!entry.post||typeof entry.post.id!=='string'||!entry.savedAt)continue;
+  const target=source(entry.post);
+  accept({id:entry.bookmarkId,user_id:userId,[target.column]:target.value,created_at:entry.savedAt,...(target.column==='external_id'&&entry.post.visibility==='public'?{external_snapshot:externalLikeSnapshot(entry.post)}:{})});
+ }
+ // Completed account exports are device-local; inspect their JSON only, never
+ // media assets or another user's archive. Opening this store never removes it.
+ if(typeof indexedDB!=='undefined'){
+  try{
+   const archive=await new Promise<{userId:string;zip:Blob}|undefined>((resolve)=>{
+    const request=indexedDB.open('lime-account-exports',1);
+    request.onupgradeneeded=()=>{request.transaction?.abort();resolve(undefined);};request.onerror=()=>resolve(undefined);
+    request.onsuccess=()=>{const db=request.result;if(!db.objectStoreNames.contains('archives')){db.close();resolve(undefined);return;}const tx=db.transaction('archives','readonly'),read=tx.objectStore('archives').get(userId);read.onsuccess=()=>resolve(read.result);read.onerror=()=>resolve(undefined);tx.oncomplete=()=>db.close();};
+   });
+   check();
+   if(archive?.userId===userId&&archive.zip instanceof Blob&&archive.zip.size<=128*1024*1024){
+    const {unzipSync,strFromU8}=await import('fflate');
+    const files=unzipSync(new Uint8Array(await archive.zip.arrayBuffer()),{filter:file=>file.name==='data.json'&&file.originalSize<=20*1024*1024});
+    if(files['data.json']){const data=JSON.parse(strFromU8(files['data.json']));if(data.userId===userId&&Array.isArray(data.tables?.bookmarks))for(const row of data.tables.bookmarks)if(row&&typeof row==='object')accept(row);}
+   }
+  }catch{check();/* Other recovery sources remain usable. */}
+ }
+ const current=await supabase.from('bookmarks').select('id').eq('user_id',userId).in('id',ids);
+ if(current.error)throw current.error;check();
+ const present=new Set((current.data??[]).map(row=>row.id));let restored=0;
+ for(const row of candidates.values()){
+  if(present.has(row.id))continue;check();
+  const result=await supabase.from('bookmarks').upsert(row,{onConflict:'id',ignoreDuplicates:true}).select('id');
+  if(result.error){if(result.error.code==='23505')continue;throw result.error;}check();
+  if(result.data?.length){restored++;present.add(row.id);}
+ }
+ return {restored,unresolved:ids.filter(id=>!present.has(id)).length};
+}
+const blueskyBookmarkWrites=new Map<string,Promise<unknown>>();
+function withBlueskyBookmarkWrite<T>(userId:string,did:string,id:string,write:()=>Promise<T>):Promise<T>{
+ const key=JSON.stringify([userId,did,id]);
+ const task=(blueskyBookmarkWrites.get(key)??Promise.resolve()).catch(()=>{}).then(write);
+ blueskyBookmarkWrites.set(key,task);
+ void task.finally(()=>{if(blueskyBookmarkWrites.get(key)===task)blueskyBookmarkWrites.delete(key);}).catch(()=>{});
+ return task;
+}
+const bookmarkSyncs=new Map<string,Promise<number>>();
+/** Add missing remote saves without changing either existing save record. */
+export function syncBlueskyBookmarks(userId:string,did:string):Promise<number>{
+ const key=JSON.stringify([userId,did]),pending=bookmarkSyncs.get(key);if(pending)return pending;
+ const check=()=>{if(localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==userId||getStoredBlueskySession()?.did!==did)throw new Error('ブックマークの同期先が切り替わりました');};
+ const task=(async()=>{
+  check();if(await getCurrentUserId()!==userId)throw new Error('アカウントが切り替わりました');
+  await requireLimePro(userId);check();
+  const remote=new Set(await getBlueskyBookmarkIds({userId,did}));check();
+  let last:{id:string;created_at:string}|undefined,moved=0,failed=false;
+  for(;;){
+   check();
+   let query=supabase.from('bookmarks').select('id,external_id,external_snapshot,created_at').eq('user_id',userId).like('external_id','bsky:%').order('created_at',{ascending:true}).order('id').limit(100);
+   if(last)query=query.or(`created_at.gt.${last.created_at},and(created_at.eq.${last.created_at},id.gt.${last.id})`);
+   const {data,error}=await query;if(error)throw error;check();
+   const rows=data??[];
+   for(const row of rows){
+    try{await withBlueskyBookmarkWrite(userId,did,row.external_id,async()=>{
+     check();
+     // A simultaneous unsave must not be undone by a previously read batch.
+     const current=await supabase.from('bookmarks').select('id').eq('user_id',userId).eq('id',row.id).maybeSingle();
+     if(current.error)throw current.error;check();if(!current.data)return;
+     const target=row.external_snapshot?.id===row.external_id?row.external_snapshot:{id:row.external_id};
+     if(!remote.has(row.external_id))await setBlueskyBookmark(target,true,{userId,did});check();
+     // Synchronization is additive. Never change/delete the local record or
+     // its saved timestamp, even when the remote account has no matching save.
+     remote.add(row.external_id);moved++;
+    });}catch(cause){check();if(['LIMEPRO_REQUIRED','LIMEPRO_CHECK_FAILED'].includes((cause as {code?:string})?.code??''))throw cause;failed=true;}
+   }
+   if(rows.length<100)break;
+   last=rows.at(-1)!;
+  }
+  if(failed)throw new Error('一部のBlueskyブックマークを同期できませんでした。未同期の保存はLimeNoteに残しています。');
+  return moved;
+ })();
+ bookmarkSyncs.set(key,task);
+ void task.finally(()=>{if(bookmarkSyncs.get(key)===task)bookmarkSyncs.delete(key);}).catch(()=>{});
+ return task;
+}
 async function setBookmark(target: BookmarkTarget, saved: boolean, expectedUserId: string): Promise<void> {
+  const bluesky=target.id.startsWith('bsky:')?getStoredBlueskySession():null;
   const userId = await getCurrentUserId();
   if (userId !== expectedUserId) throw new Error('アカウントが切り替わりました。もう一度お試しください');
+  if(target.id.startsWith('bsky:')&&getStoredBlueskySession()?.did!==bluesky?.did)throw new Error('Blueskyの連携アカウントが切り替わりました');
+  let remoteAllowed=false;
+  if(bluesky)try{remoteAllowed=await readLimeProStatus(userId);}catch{/* Keep local saving available when remote qualification cannot be verified. */}
+  if(target.id.startsWith('bsky:')&&bluesky&&remoteAllowed){
+    await withBlueskyBookmarkWrite(userId,bluesky.did,target.id,async()=>{
+      await setBlueskyBookmark(target,saved,{userId:expectedUserId,did:bluesky.did});
+      if(localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==userId||getStoredBlueskySession()?.did!==bluesky.did)throw new Error('アカウントが切り替わりました');
+      if(!saved){
+        const {error}=await supabase.from('bookmarks').delete().eq('user_id',userId).eq('external_id',target.id);
+        if(error)throw error;
+      }
+    });return;
+  }
   const { column, value } = source(target);
   if (!saved) {
     const { error } = await supabase.from('bookmarks').delete().eq('user_id', userId).eq(column, value);
@@ -686,10 +796,26 @@ async function setBookmark(target: BookmarkTarget, saved: boolean, expectedUserI
   if (error && error.code !== '23505') throw error;
   recordRecommendationEngagement(target,userId,'bookmark',true);
 }
-async function getBookmarkPage(userId: string, offset = 0, limit = 20, context?: AccountReadContext) {
+/** Metadata only: retain save times across providers without copying remote posts. */
+export async function getBookmarkSavedTimes(userId:string,signal?:AbortSignal):Promise<Record<string,string>>{
+ const times:Record<string,string>={};
+ for(let offset=0;;offset+=1000){
+  let query=supabase.from('bookmarks').select('post_id,comment_id,external_id,created_at').eq('user_id',userId).order('id').range(offset,offset+999);
+  if(signal)query=query.abortSignal(signal);
+  const {data,error}=await query;if(error)throw error;signal?.throwIfAborted();
+  for(const row of data??[])times[sourceId(row)]=row.created_at;
+  if((data?.length??0)<1000)return times;
+ }
+}
+async function getBookmarkPage(userId: string, offset = 0, limit = 20, context?: AccountReadContext, excludeBluesky=false, before?:{savedAt:string;id:string}) {
   const client = context?.client ?? supabase;
   context?.signal?.throwIfAborted();
-  const { data, error } = await client.from('bookmarks').select('id, post_id, comment_id, external_id, external_snapshot, created_at').eq('user_id', userId).order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + limit - 1);
+  let request=client.from('bookmarks').select('id, post_id, comment_id, external_id, external_snapshot, created_at').eq('user_id', userId);
+  if(excludeBluesky)request=request.or('external_id.is.null,external_id.not.like.bsky:*');
+  if(before)request=request.or(`created_at.lt.${before.savedAt},and(created_at.eq.${before.savedAt},id.lt.${before.id})`);
+  const start=before?0:offset;
+  if(context?.signal)request=request.abortSignal(context.signal);
+  const { data, error } = await request.order('created_at', { ascending: false }).order('id', { ascending: false }).range(start, start + limit - 1);
   if (error) throw error;
   const rows = (data ?? []) as BookmarkRow[];
   const posts = await Promise.all(rows.map(async row => {
@@ -701,121 +827,8 @@ async function getBookmarkPage(userId: string, offset = 0, limit = 20, context?:
   const byId=new Map(completed.map(post=>[post.id,post]));
   posts.forEach((post,index)=>{if(post)posts[index]=byId.get(post.id)??post;});
   const entries = posts.flatMap((post, index) => post ? [{ post, savedAt: rows[index].created_at, bookmarkId: rows[index].id }] : []);
-  return { entries, posts: posts.filter((post): post is PostWithAuthor => !!post&&!post.communityId), unavailable: posts.filter(post => !post).length, next: rows.length === limit ? offset + limit : undefined };
+  return { entries, posts: posts.filter((post): post is PostWithAuthor => !!post&&!post.communityId), unavailable: posts.filter(post => !post).length, next: rows.length === limit ? offset + limit : undefined, nextCursor:rows.length===limit?{savedAt:rows.at(-1)!.created_at,id:rows.at(-1)!.id}:undefined };
 }
 
-export { getUserByUsername };
-export { getUserById };
-export { updateProfile };
-export { getProfileActivityCount };
-export { getAccountReviews };
-export { submitAccountReview };
-export { setAccountReviewLike };
-export type { AccountReview };
-export type { AccountReviews };
-export { accountReviewsKey };
-export { getFollowStats };
-export { toggleFollow };
-export { getKnownFollowers };
-export type { KnownFollower };
-export { getAccountAbout };
-export { countryName };
-export { detectCountry };
-export { syncAccountConnection };
-export type { AccountAbout };
-export { accountAboutKey };
-export { getAccountFollowState };
-export { toggleAccountFollow };
-export { getFollowRequests };
-export { respondFollowRequest };
-export type { AccountFollowState };
-export type { FollowRequest };
-export { fetchFollowListPage };
-export type { FollowListTab };
-export type { FollowListPage };
-export { searchProfileUser };
-export { searchAccounts };
-export { getDirectInbox };
-export { getDirectPreferences };
-export { setDirectPreferences };
-export { openDirectConversation };
-export { sendDirectMessage };
-export { respondDirectRequest };
-export { readDirectConversation };
-export { getDirectMessages };
-export { searchDirectPeers };
-export { uploadDirectMedia };
-export { discardDirectMedia };
-export { getChatInboxPreferences };
-export { setChatInboxPreference };
-export { deleteDirectChat };
-export { canDirectMessage };
-export { decorateDirectConversation };
-export { getDirectGroup };
-export { createDirectGroup };
-export { updateDirectGroup };
-export { addDirectGroupMembers };
-export { manageDirectGroupMember };
-export { muteDirectGroup };
-export { setDirectGroupInvite };
-export { sendDirectGroupMessage };
-export { getDirectGroupInvitation };
-export { requestDirectGroupJoin };
-export { createGroupWithFriends };
-export { addGroupFriends };
-export { removeGroupFriend };
-export { askGroupFriends };
-export { toggleDirectReaction };
-export { deleteDirectMessage };
-export { sendDirectReply };
-export type { DirectPeer };
-export type { DirectConversation };
-export type { DirectMessage };
-export { directKeys };
-export type { ChatInboxPreferences };
-export type { DirectGroupMember };
-export type { DirectGroup };
-export type { GroupFriend };
-export type { GroupFriendDraft };
-export { normalizePreferences };
-export { getNotificationPreferences };
-export { setNotificationPreference };
-export { getNotifications };
-export { markNotificationsRead };
-export { markAllNotificationsRead };
-export { getNotificationSubscriptions };
-export { removeNotificationSubscription };
-export { notificationLink };
-export { groupNotifications };
-export { notificationDescription };
-export { notificationKinds };
-export type { NotificationKind };
-export type { NotificationPreference };
-export type { NotificationPreferences };
-export { notificationLabels };
-export type { NotificationRow };
-export type { NotificationSubscription };
-export { listMember };
-export { getLists };
-export { getList };
-export { discardListCover };
-export { saveList };
-export { deleteList };
-export { setListMember };
-export { setSavedList };
-export { searchListUsers };
-export { searchLists };
-export { getListCatalog };
-export type { ListMember };
-export type { UserList };
-export { listsKey };
-export { spaceRpc };
-export { getSpaceToken };
-export { SPACE_EMOJIS };
-export { getLiveSpaces };
-export type { SpaceState };
-export { getSpaceState };
-export { getBookmarkIds };
-export { setBookmark };
-export { getBookmarkPage };
-export type { BookmarkTarget };
+export { accountAboutKey,accountReviewsKey,addDirectGroupMembers,addGroupFriends,askGroupFriends,canDirectMessage,countryName,createDirectGroup,createGroupWithFriends,deleteDirectChat,deleteDirectMessage,deleteList,directKeys,discardDirectMedia,discardListCover,fetchFollowListPage,getAccountAbout,getAccountReviews,getBookmarkIds,getBookmarkPage,getChatInboxPreferences,getDirectGroup,getDirectGroupInvitation,getDirectInbox,getDirectMessages,getDirectPreferences,getFollowRequests,getFollowStats,getKnownFollowers,getList,getListCatalog,getLists,getLiveSpaces,getNotificationPreferences,getNotifications,getNotificationSubscriptions,getProfileActivityCount,getSpaceState,getSpaceToken,getUserById,getUserByUsername,groupNotifications,listsKey,manageDirectGroupMember,markAllNotificationsRead,markNotificationsRead,muteDirectGroup,notificationDescription,notificationLabels,notificationLink,openDirectConversation,readDirectConversation,removeGroupFriend,removeNotificationSubscription,requestDirectGroupJoin,respondDirectRequest,respondFollowRequest,saveList,searchDirectPeers,searchLists,searchListUsers,searchProfileUser,sendDirectGroupMessage,sendDirectMessage,sendDirectReply,setAccountReviewLike,setBookmark,setChatInboxPreference,setDirectGroupInvite,setDirectPreferences,setListMember,setNotificationPreference,setSavedList,SPACE_EMOJIS,spaceRpc,submitAccountReview,syncAccountConnection,toggleDirectReaction,toggleFollow,updateDirectGroup,updateProfile,uploadDirectMedia };
+export type { BookmarkTarget,DirectConversation,DirectGroup,DirectMessage,DirectPeer,FollowListTab,ListMember,NotificationKind,NotificationPreference,NotificationRow,SpaceState,UserList };

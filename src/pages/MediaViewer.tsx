@@ -1,31 +1,28 @@
-import { displayUsername } from "@/lib/utils";
-import { PrivateMediaImage } from "@/components/ui/avatar";
-import { PrivateAccountBadge } from "@/components/ui/avatar";
-import {splitMentionText} from '@/lib/utils';
+import { PrivateAccountBadge,PrivateMediaImage } from "@/components/avatar";
+import { renderStickerText } from "@/components/QuotedPost";
 import { openMediaViewer } from "@/lib/mediaThumbnail";
-import { renderStickerText } from "@/components/feed/QuotedPost";
-import { hasStickers } from "@/lib/utils";
+import { displayUsername,hasStickers,splitMentionText } from "@/lib/utils";
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type UIEvent,
-} from "react";
-import { Link, useNavigate } from "react-router-dom";
-import {
-  Image as ImageIcon,
-  Loader2,
-  MessageCircle,
-  Plus,
-  UserCircle,
+Image as ImageIcon,
+Loader2,
+MessageCircle,
+Plus,
+UserCircle,
 } from "lucide-react";
+import {
+useCallback,
+useEffect,
+useMemo,
+useRef,
+useState,
+type MouseEvent as ReactMouseEvent,
+type UIEvent,
+} from "react";
+import { Link,useNavigate } from "react-router-dom";
 
-import { supabase } from "@/lib/supabase";
+import { LikeButton } from "@/components/LikeButton";
 import { useAuth } from "@/hooks/useAuth";
-import { LikeButton } from "@/components/post/LikeButton";
+import { supabase } from "@/lib/supabase";
 
 type RawProfile = {
   id: string;

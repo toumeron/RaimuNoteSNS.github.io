@@ -1,38 +1,36 @@
-import { LOCAL_GEMMA_MODEL, normalizeChatModel, isLocalGemmaSession, canChangeChatModel, type LimeChatModel, listLocalGemmaSessions, saveLocalGemmaSession, deleteLocalGemmaSession } from "@/lib/localGemmaConfig";
-import { checkLocalGemmaDownload, getLocalGemmaState, subscribeLocalGemma, downloadLocalGemma, loadLocalGemma, deleteLocalGemma, releaseLocalGemma, generateLocalGemma } from "@/lib/localGemma";
-import { LocalGemmaModelRow, ChatPostPreview, ChatMenuContent } from "@/components/ai/PageCompanion";
-import { PostPoll } from "@/components/feed/PostPoll";
-import { allowAccountWrite, supabase } from "@/lib/supabase";
-import { TypingPixelCat, MessagePixelCat, useMessagePixelCat, LIME_AI_CAT_ICON, FriendProfile, FriendPhoto } from "@/components/chat/FriendProfile";
-import { writeFriendSetting, syncFriends, streamChatWithFallback, GROUP_CALL_INSTRUCTION, runGroupFriendTurn, type FriendCallUtterance, AI_CHAT_DELETED, AI_CHAT_HISTORY_CHANGED, AI_FRIENDS_CHANGED, avatarOf, loadAvatars, saveAvatars, defaultAvatarUrl, listAssistants, findAssistant, saveCustomAssistant, deleteCustomAssistant, type AssistantItem, type AssistantDraft, type AvatarMap } from "@/lib/aiFriends";
-import { playIncomingRingtone, unlockIncomingRingtone, CallRecorder, preferRecordedCallSpeech, requestCallTranscription, Speaker, ttsSupported, unlockAiAudio, CALM_FEMALE_VOICE_ID, CALM_FEMALE_VOICE_NAME, microphoneErrorMessage, requestMicrophonePermission } from "@/lib/callRecorder";
-import { randomUUID, formatRelative } from "@/lib/utils";
-import { useIncomingFriendCalls, IncomingFriendCall, useCallSession } from "@/components/layout/AppLayout";
-import { FRIEND_IMAGE_INSTRUCTION, chooseFriendImageQuery, stripImageQuery, appendFriendPhoto, readFriendPhoto, validFriendPhoto, waitForFriendReply, FRIEND_REACTION_INSTRUCTION, parseFriendResponse } from "../../supabase/functions/_shared/chatContext.ts";
-import { boundedChatContext } from "../../supabase/functions/_shared/chatContext";
-import { ProfileImageCropper } from "@/components/profile/ProfileEditor";
-import { Skeleton, Dialog, DialogContent, DialogTitle, DialogDescription, DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/button";
-import { DirectMessagePanelHeader } from "@/components/layout/Header";
-import { Video, MoreHorizontal, AudioLines, Brain, Camera, Check, ChevronDown, ChevronRight, Clock, Code2, Copy, Download, ExternalLink, Eye, FileText, Globe, History, Loader2, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Monitor, PanelLeft, PanelLeftClose, PanelRight, Pencil, Phone, Pin, PinOff, Play, Plus, RefreshCw, RotateCcw, Save, Search, Send, SendHorizontal, Share, SlidersHorizontal, Smartphone, Sparkles, Square, Tablet, Terminal, Trash2, Upload, User, Volume2, VolumeX, Wrench, X } from "lucide-react";
+import { createPost,getPostById } from "@/api/posts";
+import { IncomingFriendCall,useCallSession,useIncomingFriendCalls } from "@/components/AppLayout";
+import { Avatar,AvatarFallback,AvatarImage,PrivateAccountBadge } from "@/components/avatar";
+import { createBus,LipSync,triggerGesture,VrmStage,type AvatarBus,type CameraPreset,type Emotion,type GestureName,type ModelInfo,type StageStatus } from "@/components/AvatarStage";
+import { Dialog,DialogContent,DialogDescription,DialogTitle,DropdownMenu,DropdownMenuItem,DropdownMenuTrigger,Skeleton } from "@/components/button";
+import { FriendPhoto,FriendProfile,LIME_AI_CAT_ICON,MessagePixelCat,TypingPixelCat,useMessagePixelCat } from "@/components/FriendProfile";
+import { DirectMessagePanelHeader } from "@/components/Header";
+import { ChatMenuContent,ChatPostPreview,LocalGemmaModelRow } from "@/components/PageCompanion";
+import { PostPoll } from "@/components/PostPoll";
+import { ProfileImageCropper } from "@/components/ProfileEditor";
+import { useAuth } from "@/hooks/useAuth";
+import { AI_CHAT_DELETED,AI_CHAT_HISTORY_CHANGED,AI_FRIENDS_CHANGED,avatarOf,checkLocalGemmaDownload,defaultAvatarUrl,deleteCustomAssistant,deleteLocalGemma,downloadLocalGemma,findAssistant,generateLocalGemma,getLocalGemmaState,GROUP_CALL_INSTRUCTION,listAssistants,loadAvatars,loadLocalGemma,releaseLocalGemma,runGroupFriendTurn,saveAvatars,saveCustomAssistant,streamChatWithFallback,subscribeLocalGemma,syncFriends,writeFriendSetting,type AssistantDraft,type AssistantItem,type AvatarMap,type FriendCallUtterance } from "@/lib/aiFriends";
+import { BUILTIN_MODELS,deleteModel,inferModelFormat,isSupportedModelFile,listModels,MODEL_ACCEPT,MODEL_FORMAT_LABEL,putModel,type ModelSource,type StoredModel } from "@/lib/avatarModels";
+import { CallRecorder,CALM_FEMALE_VOICE_ID,CALM_FEMALE_VOICE_NAME,microphoneErrorMessage,playIncomingRingtone,preferRecordedCallSpeech,requestCallTranscription,requestMicrophonePermission,Speaker,ttsSupported,unlockAiAudio,unlockIncomingRingtone } from "@/lib/callRecorder";
+import { canChangeChatModel,deleteLocalGemmaSession,isLocalGemmaSession,listLocalGemmaSessions,LOCAL_GEMMA_MODEL,normalizeChatModel,saveLocalGemmaSession,type LimeChatModel } from "@/lib/localGemmaConfig";
+import { allowAccountWrite,supabase } from "@/lib/supabase";
+import { formatRelative,randomUUID } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
-import { PrivateAccountBadge, Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { LipSync, type Emotion, VrmStage, createBus, triggerGesture, type GestureName, type AvatarBus, type CameraPreset, type StageStatus, type ModelInfo } from "@/components/ai/AvatarStage";
-import { listModels, putModel, deleteModel, type StoredModel, BUILTIN_MODELS, MODEL_ACCEPT, MODEL_FORMAT_LABEL, isSupportedModelFile, inferModelFormat, type ModelSource } from "@/lib/avatarModels";
-import { isValidElement, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AudioLines,Brain,Camera,Check,ChevronDown,ChevronRight,Clock,Code2,Copy,Download,ExternalLink,Eye,FileText,Globe,History,Loader2,Maximize2,MessageSquare,Mic,MicOff,Minimize2,Monitor,MoreHorizontal,PanelLeft,PanelLeftClose,PanelRight,Pencil,Phone,Pin,PinOff,Play,Plus,RefreshCw,RotateCcw,Save,Search,Send,SendHorizontal,Share,SlidersHorizontal,Smartphone,Sparkles,Square,Tablet,Terminal,Trash2,Upload,User,Video,Volume2,VolumeX,Wrench,X } from "lucide-react";
+import { useTheme } from "next-themes";
+import { isValidElement,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { useTheme } from "next-themes";
-import { createPost, getPostById } from "@/api/posts";
-import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
+import { boundedChatContext } from "../../supabase/functions/_shared/chatContext";
+import { appendFriendPhoto,chooseFriendImageQuery,FRIEND_IMAGE_INSTRUCTION,FRIEND_REACTION_INSTRUCTION,parseFriendResponse,readFriendPhoto,stripImageQuery,validFriendPhoto,waitForFriendReply } from "../../supabase/functions/_shared/chatContext.ts";
 
 // ChatPage
-export { LipSync } from "@/components/ai/AvatarStage";
-export {VrmStage, createBus} from '@/components/ai/AvatarStage';
+export { createBus,LipSync,VrmStage } from "@/components/AvatarStage";
 
 
 /* ==================================================================
@@ -1135,112 +1133,6 @@ function CopyButton({ text, className = "" }: { text: string; className?: string
       {ok ? "コピーしました" : "コピー"}
     </button>
   );
-}
-
-function CodeBlock({
-  lang,
-  code,
-  onPreview,
-}: {
-  lang: string;
-  code: string;
-  onPreview?: () => void;
-}) {
-  const kind = normalizeLang(lang);
-  const [lines, setLines] = useState<RunLine[] | null>(null);
-  const [running, setRunning] = useState(false);
-  const handle = useRef<RunHandle | null>(null);
-
-  const run = () => {
-    if (!kind) return;
-    setLines([]);
-    setRunning(true);
-    const h = runCode(kind, code, (l) => setLines((prev) => [...(prev || []), l]));
-    handle.current = h;
-    h.promise.then(() => setRunning(false));
-  };
-
-  return (
-    <div className="codeblock">
-      <div className="flex items-center justify-between border-b border-[#dfe3e8] dark:border-[#252b33] bg-[var(--nr-silver-2)] px-3 py-1.5">
-        <span className="flex items-center gap-1.5 text-xs font-medium text-[#69707a] dark:text-[#a8b0ba]">
-          <Code2 size={13} />
-          {lang || "text"}
-        </span>
-        <div className="flex items-center gap-0.5">
-          {onPreview && (
-            <button
-              type="button"
-              onClick={onPreview}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-[#69707a] dark:text-[#a8b0ba] hover:bg-[#e2e6ea]/55 dark:hover:bg-[#1c2128] hover:text-[#333a42] dark:hover:text-[#e4e7ea]"
-            >
-              <Eye size={13} />
-              プレビュー
-            </button>
-          )}
-          {kind &&
-            (running ? (
-              <button
-                type="button"
-                onClick={() => handle.current?.cancel()}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-red-500 hover:bg-[#e2e6ea]/55 dark:hover:bg-[#1c2128]"
-              >
-                <Square size={12} fill="currentColor" />
-                停止
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={run}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-[#3aa5e0] dark:text-[#86c9ee] hover:bg-[#e2e6ea]/55 dark:hover:bg-[#1c2128]"
-              >
-                <Play size={12} fill="currentColor" />
-                実行
-              </button>
-            ))}
-          <CopyButton text={code} />
-        </div>
-      </div>
-      <pre>
-        <code className={`hljs language-${lang}`} dangerouslySetInnerHTML={undefined}>
-          <HighlightedCode lang={lang} code={code} />
-        </code>
-      </pre>
-      {lines && (
-        <div className="border-t border-[#dfe3e8] dark:border-[#252b33] bg-white dark:bg-[#12161b]">
-          <div className="flex items-center gap-1.5 px-3 pt-2 text-xs font-medium text-[#69707a] dark:text-[#a8b0ba]">
-            <Terminal size={13} />
-            出力
-            {running && <Loader2 size={12} className="spin" />}
-          </div>
-          <pre className="!max-h-64 !overflow-auto !py-2 !text-[12.5px]">
-            {lines.length === 0 && <span className="text-[#a8b0ba] dark:text-[#7e868f]">実行中…</span>}
-            {lines.map((l, i) => (
-              <div
-                key={i}
-                className={
-                  l.level === "error"
-                    ? "text-red-500"
-                    : l.level === "result"
-                      ? "text-[#3aa5e0] dark:text-[#86c9ee]"
-                      : l.level === "info"
-                        ? "text-[#a8b0ba] dark:text-[#7e868f]"
-                        : ""
-                }
-              >
-                {l.text || "\u00a0"}
-              </div>
-            ))}
-          </pre>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Renders already-highlighted children when available; falls back to plain text. */
-function HighlightedCode({ code, children }: { lang: string; code: string; children?: ReactNode }) {
-  return <>{children ?? code}</>;
 }
 
 function ArtifactCard({
@@ -3943,19 +3835,6 @@ const normalizeReferencedPosts = (value: unknown) => {
     .filter((post): post is ReferencedPost => post !== null)
 }
 
-const formatReferencedPostDate = (value: string) => {
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) return value
-
-  return date.toLocaleString('ja-JP', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
 
 const normalizeCodingArtifact = (value: unknown): CodingArtifact | null => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
@@ -4014,40 +3893,6 @@ const extractSupportedPostLink = (text: string) => {
   }
 
   return null
-}
-
-const normalizePostLinkPreview = (value: unknown): PostLinkPreview | null => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
-
-  const item = value as Record<string, unknown>
-  const id = getRecordString(item, 'id', 'id')
-  const sourceUrl = getRecordString(item, 'sourceUrl', 'source_url')
-  const authorUsername = getRecordString(item, 'authorUsername', 'author_username')
-  const authorDisplayName = getRecordString(item, 'authorDisplayName', 'author_display_name')
-  const createdAt = getRecordString(item, 'createdAt', 'created_at')
-  const content = getRecordString(item, 'content', 'content')
-  const visibility = getRecordString(item, 'visibility', 'visibility') || 'public'
-
-  if (!id || !sourceUrl || !createdAt || !content) return null
-
-  const imageUrlsValue = item.imageUrls ?? item.image_urls
-
-  return {
-    id,
-    sourceUrl,
-    authorUsername: authorUsername || 'unknown',
-    authorDisplayName: authorDisplayName || '無名',
-    authorAvatarUrl: getRecordNullableString(item, 'authorAvatarUrl', 'author_avatar_url'),
-    authorIsOfficial: getRecordBoolean(item, 'authorIsOfficial', 'author_is_official'),
-    authorIsPrivate: getRecordBoolean(item, 'authorIsPrivate', 'author_is_private'),
-    createdAt,
-    content,
-    imageUrls: normalizeStringArray(imageUrlsValue),
-    likesCount: getRecordNumber(item, 'likesCount', 'likes_count'),
-    repostsCount: getRecordNumber(item, 'repostsCount', 'reposts_count'),
-    commentsCount: getRecordNumber(item, 'commentsCount', 'comments_count'),
-    visibility,
-  }
 }
 
 const fetchPostLinkPreview = async (postId: string, sourceUrl: string): Promise<PostLinkPreview | null> => {
@@ -7030,7 +6875,5 @@ async function extractDocumentText(file:File,kind:'pdf'|'docx'):Promise<string>{
   }finally{worker.terminate();}
 }
 
-export { sandboxDocument };
-export { createSandboxWorker };
+export { createSandboxWorker,extractDocumentText,sandboxDocument };
 export type { SandboxWorker };
-export { extractDocumentText };

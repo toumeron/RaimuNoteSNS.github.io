@@ -1,11 +1,10 @@
+import { type OfflineBookmarkContext } from "@/components/QuotedPost";
+import { type LiveSpace } from "@/components/SpaceProvider";
+import { boundedResponseBlob,isDeferredPrivateMedia,MEDIA_PREFIX,POST_MEDIA_BUCKET,privateMediaReference,resolvePrivateMediaUrl,ResponseTooLarge,retainPrivateMediaUrl } from "@/lib/privateMediaFetch";
+import { allowAccountWrite,getCurrentUserId,supabase } from "@/lib/supabase";
+import { isInstalledPwa,randomUUID,spaceLinkIn,type CustomSticker } from "@/lib/utils";
 import { type PostWithAuthor } from "@/types/index";
-import { supabase, allowAccountWrite } from "@/lib/supabase";
-import { spaceLinkIn, randomUUID, isInstalledPwa, type CustomSticker } from "@/lib/utils";
-import { privateMediaReference, MEDIA_PREFIX, POST_MEDIA_BUCKET, boundedResponseBlob, isDeferredPrivateMedia, resolvePrivateMediaUrl, retainPrivateMediaUrl, ResponseTooLarge } from "@/lib/privateMediaFetch";
-import { getCurrentUserId } from "@/lib/currentUser";
 import { type ContextType } from "react";
-import { type OfflineBookmarkContext } from "@/components/feed/QuotedPost";
-import { type LiveSpace } from "@/components/spaces/SpaceProvider";
 
 // mediaThumbnail
 /** Grid previews use CDN thumbnails; viewer selections retain their original URLs. */
@@ -13,6 +12,7 @@ function mediaThumbnailUrl(src:string):string{
  try{
   const url=new URL(src);
   if(url.protocol!=='https:')return src;
+  if(url.hostname==='res.cloudinary.com')return postImageSources(src,true).src;
   if(url.hostname==='pbs.twimg.com'&&url.pathname.startsWith('/media/')){
    url.searchParams.set('name','small');return url.href;
   }
@@ -21,6 +21,20 @@ function mediaThumbnailUrl(src:string):string{
   }
  }catch{}
  return src;
+}
+
+/** Only unsigned, original Cloudinary uploads can safely use public variants.
+ * Authenticated/signed URLs and other providers retain their access semantics. */
+export function postImageSources(src:string,grid=false):{src:string;srcSet?:string;sizes?:string}{
+ try{
+  const url=new URL(src),match=url.pathname.match(/^\/([^/]+)\/image\/upload\/(.+)$/);
+  if(url.protocol!=='https:'||url.hostname!=='res.cloudinary.com'||url.username||url.password||url.search||!match)return {src};
+  const first=match[2].split('/')[0];
+  if(first.startsWith('s--')||first.includes(',')||/^[a-z]{1,3}_/.test(first))return {src};
+  const widths=grid?[320,640,960]:[480,800,1280,1920];
+  const variant=(width:number)=>{const next=new URL(url.href);next.pathname=`/${match[1]}/image/upload/f_auto,q_auto:good,c_limit,w_${width}/${match[2]}`;return next.href;};
+  return {src:variant(grid?640:1280),srcSet:widths.map(width=>`${variant(width)} ${width}w`).join(', '),sizes:grid?'(max-width: 639px) calc((100vw - 96px) / 2), 320px':'(max-width: 639px) calc(100vw - 80px), 640px'};
+ }catch{return {src};}
 }
 
 // externalVideoSource
@@ -453,47 +467,14 @@ async function resolvePostVideoPoster(postId:string,signal:AbortSignal):Promise<
  return URL.createObjectURL(await response.blob());
 }
 
-export { mediaThumbnailUrl };
-export { resolveExternalMp4 };
-export { inlineVideoFrame };
-export { containSize };
-export { clampPan };
-export { focalPan };
-export { pinchZoom };
-export type { Point };
-export { videoSelections };
-export { videoSwipeDirection };
-export { mergeVideoQueue };
-export { videoDimensions };
-export { validateVideoDuration };
-export { preparePostVideo };
-export { MAX_VIDEO_SECONDS };
-export { MAX_VIDEO_BYTES };
-export type { PostVideo };
-export type { PreparedVideo };
-export { previewUrlMatches };
-export { singlePreviewUrl };
-export { fetchLinkPreview };
-export { readSavedPreview };
-export { savePreview };
-export { savePreviewImage };
-export { savedPreviewImage };
-export type { LinkPreview };
-export { uploadPostMedia };
-export { uploadProfileMedia };
-export { videoServiceUrl };
-export { uploadPostVideo };
-export { discardPostVideo };
-export { deleteVideoPost };
-export { resolvePostVideo };
-export { resolvePostVideoPoster };
-export { uploadCommentImages };
+export { clampPan,containSize,deleteVideoPost,discardPostVideo,fetchLinkPreview,focalPan,inlineVideoFrame,MAX_VIDEO_BYTES,MAX_VIDEO_SECONDS,mediaThumbnailUrl,mergeVideoQueue,pinchZoom,preparePostVideo,previewUrlMatches,readSavedPreview,resolveExternalMp4,resolvePostVideo,resolvePostVideoPoster,savedPreviewImage,savePreview,savePreviewImage,singlePreviewUrl,uploadCommentImages,uploadPostMedia,uploadPostVideo,uploadProfileMedia,validateVideoDuration,videoDimensions,videoSelections,videoServiceUrl,videoSwipeDirection };
+export type { LinkPreview,Point,PostVideo,PreparedVideo };
 
 
 // openMediaViewer
 export type ViewerMedia = { src: string; type?: 'image' | 'youtube' | 'video'; youtubeId?: string };
 export type MediaViewerSelection = {
-  video?: { video: Pick<PostVideo,'duration'|'width'|'height'>; postId?: string; previewUrl?: string; externalVideo?: import('@/types').ExternalVideo };
+  video?: { video: Pick<PostVideo,'duration'|'width'|'height'>; postId?: string; previewUrl?: string; externalVideo?: import('@/types/index').ExternalVideo };
   offline?: ContextType<typeof OfflineBookmarkContext>;
   url: string;
   post?: PostWithAuthor;
@@ -508,7 +489,7 @@ export function openMediaViewer(selection: MediaViewerSelection) {
 
 
 // offlineBookmarks
-export {isInstalledPwa} from "@/lib/utils";
+export { isInstalledPwa } from "@/lib/utils";
 type OfflineSpaceCard = LiveSpace & {is_active:boolean};
 type OfflineBookmarks = {userId:string; savedAt:string; posts:PostWithAuthor[]; emojis:CustomSticker[]; linkPreviews?:Record<string,LinkPreview|null>; spaces?:Record<string,OfflineSpaceCard|null>; assets:{url:string;bytes:ArrayBuffer;type:string}[]};
 const DATABASE='lime-offline-bookmarks-v1';
@@ -642,13 +623,5 @@ async function writeChatImage(account:string,url:string,blob:Blob){
  const record:ImageRecord={account,bytes:await blob.arrayBuffer(),type:blob.type,savedAt:Date.now()};const db=await chatImageStoreDatabase();return await new Promise<void>((resolve,reject)=>{const tx=db.transaction('images','readwrite'),s=tx.objectStore('images');s.put(record,key(account,url));const keys=s.index('age').getAllKeys(IDBKeyRange.bound([account,0],[account,Number.MAX_SAFE_INTEGER]));keys.onsuccess=()=>{for(const k of keys.result.slice(0,Math.max(0,keys.result.length-64)))s.delete(k)};tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)}});
 }
 
-export { readOfflineBookmarks };
-export { deleteOfflineBookmarks };
-export { writeOfflineBookmarks };
-export { bookmarkAssetUrls };
-export { downloadBookmarkAssets };
-export { openOfflineBookmarks };
-export type { OfflineSpaceCard };
-export type { OfflineBookmarks };
-export { readChatImage };
-export { writeChatImage };
+export { bookmarkAssetUrls,deleteOfflineBookmarks,downloadBookmarkAssets,openOfflineBookmarks,readChatImage,readOfflineBookmarks,writeChatImage,writeOfflineBookmarks };
+export type { OfflineBookmarks,OfflineSpaceCard };

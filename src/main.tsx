@@ -1,6 +1,6 @@
-import { applyAccentTheme } from "@/components/ui/button";
-import { createRoot } from "react-dom/client";
+import { applyAccentTheme } from "@/components/button";
 import { registerPwa } from "@/lib/registerPwa";
+import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
 

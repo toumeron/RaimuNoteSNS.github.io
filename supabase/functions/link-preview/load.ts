@@ -1,8 +1,5 @@
-import rows from "./data/mapPlaces.json" with { type: "json" };
-import stations from "./data/mapStations.json" with { type: "json" };
-import { metadata, publicUrl, type LinkPreview, publicAddress } from "./metadata.ts";
-import { validMapLocation, type MapPostPin, type MapLocation, type MapBounds, mapBoundsContain } from "../../../src/lib/mapLocation.ts";
-import { lookup } from "node:dns/promises";
+import { mapBoundsContain,validMapLocation,type MapBounds,type MapPostPin } from "../../../src/lib/mapLocation.ts";
+import { metadata,page,publicUrl,type LinkPreview } from "./metadata.ts";
 
 // load
 // Fixed-server API reader for clients whose cross-origin requests are blocked.
@@ -78,7 +75,7 @@ export async function loadPreview(raw:string,readPage:typeof page=page):Promise<
   return null;
 }
 
-export function allowedImage(raw:string,storageHost:string):URL{
+ function allowedImage(raw:string,storageHost:string):URL{
  const url=publicUrl(raw);
  const platform=/^(?:res\.cloudinary\.com|cdn\.bsky\.app|video\.bsky\.app|(?:media|proxy)\.misskeyusercontent\.jp|pbs\.twimg\.com|melonbooks\.akamaized\.net|media\d*\.tenor\.com|media\.tenor\.com|m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|images-fe\.ssl-images-amazon\.com)$/i.test(url.hostname);
  if(url.protocol!=='https:'||(!platform&&!(url.hostname===storageHost&&url.pathname.startsWith('/storage/v1/object/'))))throw new Error('Unsupported image host');
@@ -124,60 +121,6 @@ export async function loadBlueskySearch(endpoint:unknown,params:unknown):Promise
  return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-
-// maps
-type Job = { provider: 'bluesky' | 'misskey'; query: string; cursor?: string };
-const cache = new Map<string, { expires: number; value: { pins: MapPostPin[]; next: Job[] } }>();
-function mapSearchJobs(bounds: unknown, search: unknown = ''): Job[] {
-    const area=bounds as MapBounds;
-    if(!area || ![area.south,area.north,area.west,area.east].every(Number.isFinite) || area.south < -90 || area.north > 90 || area.south > area.north || Math.abs(area.west)>180 || Math.abs(area.east)>180 || typeof search!=='string' || search.length>100)throw new Error('Invalid map bounds');
-    const term=search.trim();
-    const queries=[...new Set(mapPlaceSearchTerms(area).map(query=>term?`${query} ${term}`:query).concat(term?[term]:[]).map(query=>query.slice(0,100)))];
-    return queries.flatMap(query=>[{provider:'bluesky' as const,query},{provider:'misskey' as const,query}]);
-}
-async function loadMapPins(input: unknown, reader: typeof fetch = fetch) {
-    if (!Array.isArray(input) || input.length > 4) throw new Error('Invalid map searches');
-    const jobs: Job[] = input.map(job => {
-        if (!job || !['bluesky','misskey'].includes(job.provider) || typeof job.query !== 'string' || !job.query.trim() || job.query.length > 100 ||
-            (job.cursor !== undefined && (typeof job.cursor !== 'string' || job.cursor.length > 512))) throw new Error('Invalid map search');
-        return { provider: job.provider, query: job.query, ...(job.cursor ? { cursor: job.cursor } : {}) };
-    });
-    const key = JSON.stringify(jobs), stored = cache.get(key);
-    if (stored && stored.expires > Date.now()) return stored.value;
-    const pins: MapPostPin[] = [], next: Job[] = [];
-    const results = await Promise.allSettled(jobs.map(async job => {
-        let rows: any[], cursor: string | undefined;
-        if (job.provider === 'bluesky') {
-            const params = new URLSearchParams({ q: job.query, limit: '100', sort: 'latest' });
-            if (job.cursor) params.set('cursor', job.cursor);
-            let response: Response | undefined;
-            for (const host of ['api.bsky.app','public.api.bsky.app']) {
-                try { response = await reader(`https://${host}/xrpc/app.bsky.feed.searchPosts?${params}`, { signal: AbortSignal.timeout(15000) }); if(response.ok)break; } catch { /* Try the other official reader. */ }
-            }
-            if (!response?.ok) throw new Error(`Bluesky search ${response?.status ?? 'unavailable'}`);
-            const data = await response.json(); rows = data.posts ?? []; cursor = data.cursor;
-        } else {
-            rows = await loadMisskey('notes/search', { query: job.query, limit: 100, ...(job.cursor ? { untilId: job.cursor } : {}) }) as any[];
-            cursor = rows.length === 100 ? rows.at(-1)?.id : undefined;
-        }
-        if (cursor && cursor !== job.cursor) next.push({ ...job, cursor });
-        for (const row of rows) {
-            if (job.provider === 'misskey' && row.visibility !== 'public') continue;
-            const point = inferPostPlace(job.provider === 'bluesky' ? row.record?.text ?? '' : row.text ?? '');
-            const id = job.provider === 'bluesky' ? (typeof row.uri === 'string' && /^at:\/\/[^/]+\/app\.bsky\.feed\.post\/[^/]+$/.test(row.uri) ? `bsky:${row.uri}` : null) : (typeof row.id === 'string' && /^[A-Za-z0-9]+$/.test(row.id) ? `misskey:https://misskey.io/notes/${row.id}` : null);
-            if (!point || !validMapLocation(point) || !id) continue;
-            pins.push({ id, createdAt: job.provider === 'bluesky' ? row.record?.createdAt ?? row.indexedAt : row.createdAt, source: job.provider, mapLocation: point });
-        }
-    }));
-    if (jobs.length && results.every(result => result.status === 'rejected')) throw new Error('Map providers unavailable');
-    const value = { pins: [...new Map(pins.map(pin => [pin.id, pin])).values()], next };
-    // Cache only position/ID projections, never post bodies or images.
-    if (results.every(result => result.status === 'fulfilled')) {
-        if (cache.size >= 100) cache.delete(cache.keys().next().value!);
-        cache.set(key, { expires: Date.now()+300000, value });
-    }
-    return value;
-}
 
 // geoMaps
 type GeoMapJob={provider:'flickr';bounds:MapBounds;search:string;page:number;from:number;until:number};
@@ -231,110 +174,4 @@ async function loadGeoMapDetail(id:unknown,key:string|undefined,reader:typeof fe
  return {id,originalUrl:`https://www.flickr.com/photos/${owner}/${photoId}/`,createdAt:new Date(Number(photo.dates?.posted)*1000).toISOString(),content:String(photo.title?._content??''),author:{displayName:String(photo.owner?.realname||photo.owner?.username||'Flickr'),avatarUrl:flickrAvatarUrl(owner,photo.owner?.iconserver,photo.owner?.iconfarm)}};
 }
 
-export { mapSearchJobs };
-export { loadMapPins };
-export { flickrAvatarUrl };
-export { geoMapJobs };
-export { loadGeoMapPins };
-export { loadGeoMapDetail };
-export type { GeoMapJob };
-
-
-// http
-const LIMIT=1_500_000;
-export function decodeHttp(bytes:Uint8Array,truncated=false):{status:number;location?:string;html:string} {
-  const text=new TextDecoder('latin1').decode(bytes),end=text.indexOf('\r\n\r\n');
-  if(end<0)throw new Error('Invalid HTTP response');
-  const head=text.slice(0,end),status=Number(head.match(/^HTTP\/1\.[01] (\d+)/)?.[1]);
-  const headers=new Map(head.split('\r\n').slice(1).map(line=>{const colon=line.indexOf(':');return [line.slice(0,colon).toLowerCase(),line.slice(colon+1).trim()];}));
-  if(status!==200||!/text\/html|application\/xhtml\+xml/i.test(headers.get('content-type')??''))return {status,location:headers.get('location'),html:''};
-  let body=bytes.slice(end+4);
-  if(/chunked/i.test(headers.get('transfer-encoding')??'')){
-    const parts:Uint8Array[]=[];let cursor=0,total=0;
-    while(cursor<body.length){
-      let boundary=cursor;while(boundary<body.length-1&&!(body[boundary]===13&&body[boundary+1]===10))boundary++;
-      const length=parseInt(new TextDecoder().decode(body.slice(cursor,boundary)).split(';')[0],16);
-      if(!Number.isFinite(length)||length<0)throw new Error('Invalid HTTP chunks');
-      if(boundary+2+length>body.length){if(!truncated)throw new Error('Invalid HTTP chunks');const tail=body.slice(boundary+2);parts.push(tail);total+=tail.length;break;}
-      if(length===0)break;
-      parts.push(body.slice(boundary+2,boundary+2+length));total+=length;cursor=boundary+2+length+2;
-    }
-    body=new Uint8Array(total);let offset=0;for(const part of parts){body.set(part,offset);offset+=part.length;}
-  }
-  return {status,html:new TextDecoder().decode(body)};
-}
-// Connect to the validated address, then validate TLS against the original host.
-// Supabase's Node HTTP shim does not implement custom DNS lookup callbacks.
-export async function page(url:URL,userAgent="Mozilla/5.0 (compatible; LimeNote/1.0)"):Promise<{status:number;location?:string;html:string}> {
-  let dnsTimer:ReturnType<typeof setTimeout>|undefined;
-  const addresses=await Promise.race([lookup(url.hostname,{all:true}),new Promise<never>((_,reject)=>{dnsTimer=setTimeout(()=>reject(new Error('Timeout')),10000);})]).finally(()=>clearTimeout(dnsTimer));
-  if(!addresses.length||addresses.some(item=>!publicAddress(item.address)))throw new Error('Private address');
-  // These domains are operated by the platforms themselves, with no user-managed DNS.
-  // Use the platform HTTP stack for their HTTP/2 compatibility; redirects remain manual.
-  if(/(^|\.)(pixiv\.net|booth\.pm|fanbox\.cc)$/.test(url.hostname)){
-    const response=await fetch(url,{headers:{'User-Agent':userAgent,'Accept':'text/html,application/xhtml+xml','Accept-Language':'ja-JP,ja;q=0.9,en;q=0.5'},redirect:'manual',signal:AbortSignal.timeout(10000)});
-    if(response.status!==200||!/text\/html|application\/xhtml\+xml/i.test(response.headers.get('content-type')??'')){await response.body?.cancel();return {status:response.status,location:response.headers.get('location')??undefined,html:''};}
-    const reader=response.body!.getReader(),chunks:Uint8Array[]=[];let size=0;
-    try{while(true){const {value,done}=await reader.read();if(done)break;const part=value.subarray(0,LIMIT-size);chunks.push(part);size+=part.length;if(size>=LIMIT)break;}}finally{await reader.cancel();}
-    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-    return {status:200,html:new TextDecoder().decode(bytes)};
-  }
-  let connection:Deno.Conn|undefined;
-  let finished=false;
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  const operation=(async()=>{
-    const tcp=await Deno.connect({hostname:addresses[0].address,port:Number(url.port||(url.protocol==='https:'?443:80))});
-    // A TCP connect can finish after Promise.race already timed out. Close that
-    // late socket instead of starting unbounded work without a deadline timer.
-    if(finished){tcp.close();throw new Error('Timeout');}
-    connection=tcp;
-    if(url.protocol==='https:')connection=await Deno.startTls(tcp,{hostname:url.hostname});
-    if(finished){connection.close();throw new Error('Timeout');}
-    const message=new TextEncoder().encode(`GET ${url.pathname}${url.search} HTTP/1.1\r\nHost: ${url.host}\r\nUser-Agent: ${userAgent}\r\nAccept: text/html,application/xhtml+xml\r\nAccept-Encoding: identity\r\nAccept-Language: ja-JP,ja;q=0.9,en;q=0.5\r\nConnection: close\r\n\r\n`);
-    let written=0;while(written<message.length)written+=await connection.write(message.subarray(written));
-    const parts:Uint8Array[]=[];let length=0,truncated=false;
-    while(true){const buffer=new Uint8Array(16384),count=await connection.read(buffer);if(count===null)break;const part=buffer.slice(0,Math.min(count,LIMIT-length));length+=part.length;parts.push(part);if(length>=LIMIT){truncated=true;break;}}
-    const bytes=new Uint8Array(length);let offset=0;for(const part of parts){bytes.set(part,offset);offset+=part.length;}
-    return decodeHttp(bytes,truncated);
-  })();
-  try{return await Promise.race([operation,new Promise<never>((_,reject)=>{timer=setTimeout(()=>{try{connection?.close();}catch{/* Closed */}reject(new Error('Timeout'));},10000);})]);}
-  finally{finished=true;clearTimeout(timer);try{connection?.close();}catch{/* Closed */}}
-}
-
-// Place lookup shared by map readers.
-type Place={name:string;point:MapLocation;population:number;country:string;aliases:string[];station?:boolean};
-const places:Place[]=rows.map(([name,lat,lon,population,country,aliases])=>({name:String(name),point:{latitude:Number(lat),longitude:Number(lon)},population:Number(population),country:String(country),aliases:aliases as string[]}));
-places.push(...stations.map(([name,latitude,longitude,aliases])=>({name:String(name),point:{latitude:Number(latitude),longitude:Number(longitude)},population:0,country:'JP',aliases:aliases as string[],station:true})));
-const names=new Map<string,Place>();
-for(const place of [...places].sort((a,b)=>b.population-a.population))for(const name of place.aliases)if(name.length>1&&!names.has(name.toLowerCase()))names.set(name.toLowerCase(),place);
-let matcher:RegExp|undefined;
-const regions=new Set(['東京','東京都','Tokyo','东京','神奈川','埼玉','千葉','茨城','栃木','群馬']);
-export function inferPostPlace(text:string):MapLocation|null {
- // Never use URLs, attached pages, author profiles, or quoted posts as evidence.
- const plain=text.replace(/https?:\/\/[^\s<>]+|geo:[^\s<>]+/gi,' ').replace(/@[\w.:-]+/g,' ');
- matcher??=new RegExp([...names.keys()].sort((a,b)=>b.length-a.length).map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');
- matcher.lastIndex=0;
- const candidates:{place:Place;specificity:number;index:number}[]=[];
- for(const match of plain.matchAll(matcher)){
-  const name=match[0],before=plain.slice(0,match.index),after=plain.slice(match.index!+name.length);
-  if(/^[a-z\s.'-]+$/i.test(name)){
-   if(/[a-z]$/i.test(before)||/^[a-z]/i.test(after))continue;
-   if(name===name.toLowerCase()&&!/(?:#|\b(?:in|at|from|to)\s+)$/i.test(before))continue;
-  }else if(/^[一-龥]{2,}/.test(after)&&! /^(?:都|府|県|市|区|町|村|駅|空港|旅行|観光|出張|方面|到着|滞在)/.test(after))continue;
-  const place=names.get(name.toLowerCase())!;
-  const regional=(regions.has(place.name)||place.aliases.some(alias=>['東京','東京都','Tokyo'].includes(alias)))&&!/^市/.test(after)&&name!=='千葉市';
-  if(regional)continue;
-  // A city/district in the same sentence is more useful than its prefecture.
-  candidates.push({place,specificity:place.station?2:1,index:match.index!});
- }
- if(!candidates.length)return null;
- candidates.sort((a,b)=>b.specificity-a.specificity || a.place.population-b.place.population || a.index-b.index);
- return candidates[0].place.point;
-}
-export function mapPlaceSearchTerms(bounds:MapBounds):string[] {
- const visible=places.filter(place=>mapBoundsContain(bounds,place.point));
- const kanto=['東京駅','新宿駅','渋谷駅','品川駅','上野駅','池袋駅','秋葉原駅','横浜駅','大宮駅','千葉駅','東京','神奈川','埼玉','千葉','茨城','栃木','群馬','渋谷','新宿','池袋','秋葉原','横浜','川崎','さいたま','船橋','八王子','町田','柏'];
- const priority=kanto.filter(name=>visible.some(place=>place.aliases.includes(name)));
- const remaining=visible.sort((a,b)=>b.population-a.population).map(place=>place.name);
- return [...new Set([...priority,...remaining])].slice(0,48);
-}
+export { geoMapJobs,loadGeoMapDetail,loadGeoMapPins };

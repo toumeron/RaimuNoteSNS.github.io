@@ -99,24 +99,5 @@ function saveLocalGemmaSession(owner:string,session:LocalGemmaSession){
 }
 const deleteLocalGemmaSession=(owner:string,id:string)=>transaction('readwrite',store=>store.delete([owner,id]));
 
-export { normalizeChatModel };
-export { canChangeChatModel };
-export { gemmaChatMessages };
-export { LOCAL_GEMMA_MODEL };
-export type { LimeChatModel };
-export { GEMMA_REPOSITORY };
-export { GEMMA_REVISION };
-export { GEMMA_CACHE };
-export { GEMMA_RUNTIME };
-export { GEMMA_FILES };
-export { GEMMA_RESOURCES };
-export { GEMMA_READY_URL };
-export { isLocalGemmaSession };
-export type { LocalGemmaMessage };
-export { putGemmaResource };
-export { getGemmaResource };
-export { GEMMA_PART_BYTES };
-export { listLocalGemmaSessions };
-export { saveLocalGemmaSession };
-export type { LocalGemmaSession };
-export { deleteLocalGemmaSession };
+export { canChangeChatModel,deleteLocalGemmaSession,GEMMA_CACHE,GEMMA_READY_URL,GEMMA_REPOSITORY,GEMMA_RESOURCES,GEMMA_REVISION,GEMMA_RUNTIME,gemmaChatMessages,getGemmaResource,isLocalGemmaSession,listLocalGemmaSessions,LOCAL_GEMMA_MODEL,normalizeChatModel,putGemmaResource,saveLocalGemmaSession };
+export type { LimeChatModel,LocalGemmaMessage };

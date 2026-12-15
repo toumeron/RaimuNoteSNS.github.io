@@ -1,13 +1,11 @@
-import { externalRead, randomUUID, getClientName, normalizeTimelineBlueskyPost, validatePollDraft, type PollDraft, type Poll } from "@/lib/utils";
-import { supabase, type AccountReadContext } from "@/lib/supabase";
-import { getCurrentUserId } from "@/lib/currentUser";
-import { fetchBlueskyPost, fetchBlueskyPostActivity } from "@/lib/bluesky";
-import { type PostWithAuthor, type CommentWithAuthor, type User } from "@/types/index";
-import { mapBoundsContain, type MapBounds, type MapPostPin } from "@/lib/mapLocation";
+import { getPostQuotes,getPostReposters } from "@/api/posts";
+import { fetchBlueskyPost,fetchBlueskyPostActivity } from "@/lib/bluesky";
+import { fetchTwitterPostActivity } from "@/lib/externalAccounts";
+import { type MapBounds,type MapPostPin } from "@/lib/mapLocation";
 import { uploadPostMedia } from "@/lib/mediaThumbnail";
-import { fetchTwitterPostActivity } from "@/lib/fxTwitter";
-import { getPostQuotes, getPostReposters } from "@/api/posts";
-import { type ScheduledPost } from "@/components/feed/PostPoll";
+import { getCurrentUserId,supabase,type AccountReadContext } from "@/lib/supabase";
+import { externalRead,getClientName,normalizeTimelineBlueskyPost,randomUUID,validatePollDraft,type Poll,type PollDraft } from "@/lib/utils";
+import { type CommentWithAuthor,type PostWithAuthor,type User } from "@/types/index";
 
 // external-posts
 const isExternalPostId = (id: string) => id.startsWith('bsky:at://') || /^x:\d{2,20}$/.test(id) || /^misskey:https:\/\/misskey[.]io\/notes\/[A-Za-z0-9]+$/.test(id);
@@ -98,9 +96,6 @@ async function getExternalMapPostPage(plan: ExternalMapCursor | undefined, signa
     storePositions(search,page,!!plan,bounds);
     return page;
 }
-function filterExternalMapPins(pins: MapPostPin[], bounds: MapBounds): MapPostPin[] {
-    return pins.filter(pin => pin.mapLocation && mapBoundsContain(bounds,pin.mapLocation));
-}
 
 type ExternalMapPostDetail={id:string;originalUrl:string;createdAt:string;content:string;author:{displayName:string;avatarUrl:string}};
 async function getExternalMapPostDetail(id:string):Promise<ExternalMapPostDetail|null>{
@@ -167,13 +162,6 @@ function getExternalLikeState(postId:string,viewer?:string|null):Promise<Externa
    });}
   }catch(error){for(const entries of batch.values())entries.forEach(entry=>entry.reject(error));}
  },8);});
-}
-
-/** Update an existing owner's snapshot only, without creating a like or touching mirror state. */
-async function enrichExternalLike(post:PostWithAuthor,viewerId:string){
- if(!post.recommendationVisual||!isExternalPostId(post.id)||await getCurrentUserId()!==viewerId)return;
- const {error}=await supabase.from('likes').update({post_snapshot:externalLikeSnapshot(post)}).eq('user_id',viewerId).eq('external_post_id',post.id);
- if(error)throw error;
 }
 
 // repost-state
@@ -257,30 +245,8 @@ async function getProfileReplyReposts(userId:string,limit:number,offset=0):Promi
   return (result.data ?? []).map((row:any)=>({...replyToPost(row.comments),profileRepostedBy:userId,profileRepostedAt:row.created_at}));
 }
 
-export { getExternalRepostState };
-export { getExternalPost };
-export { toggleExternalRepost };
-export { getExternalProfileReposts };
-export { isExternalPostId };
-export { getExternalMapPostPage };
-export { filterExternalMapPins };
-export { getExternalMapPostDetail };
-export type { ExternalMapCursor };
-export { MapRateLimitError };
-export type { ExternalMapPostDetail };
-export { externalLikeSnapshot };
-export { setExternalLike };
-export { getExternalLikeState };
-export { enrichExternalLike };
-export type { ExternalLikeState };
-export { getNativeRepostState };
-export { replyToPost };
-export { getReplyRepostState };
-export { getReplyPost };
-export { toggleReplyRepost };
-export { getProfileReplyReposts };
-export { isReplyPostId };
-export { REPLY_REPOST_SELECT };
+export { externalLikeSnapshot,getExternalLikeState,getExternalMapPostDetail,getExternalMapPostPage,getExternalPost,getExternalProfileReposts,getExternalRepostState,getNativeRepostState,getProfileReplyReposts,getReplyPost,getReplyRepostState,isExternalPostId,isReplyPostId,MapRateLimitError,REPLY_REPOST_SELECT,replyToPost,setExternalLike,toggleExternalRepost,toggleReplyRepost };
+export type { ExternalMapCursor,ExternalMapPostDetail };
 
 
 // comments
@@ -385,7 +351,7 @@ async function getCommentLikers(commentId: string): Promise<User[]> {
 type ActivityTab='quotes'|'reposts'|'likes';
 const hasExternalActivity=(id:string)=>id.startsWith('bsky:')||/^x:\d+$/.test(id);
 type ActivityCursor={remote:string|null;remoteDone:boolean;localPage:number;localDone:boolean;remoteSeen?:string[];seen?:string[]};
-async function getExternalPostActivity(id:string,tab:ActivityTab,sort:'top'|'latest',previous?:ActivityCursor,signal?:AbortSignal){
+async function getExternalPostActivity(id:string,tab:ActivityTab,sort:'top'|'latest',previous?:ActivityCursor,signal?:AbortSignal,onPartial?:(page:{users:User[];posts:PostWithAuthor[]})=>void){
  if(id.startsWith('x:')&&tab==='likes')throw new Error('twitterのいいね一覧には対応していません');
  const cursor={...(previous??{remote:null,remoteDone:false,localPage:0,localDone:tab==='likes'})};
  cursor.remoteSeen=[...(previous?.remoteSeen??[])];cursor.seen=[...(previous?.seen??[])];
@@ -393,18 +359,22 @@ async function getExternalPostActivity(id:string,tab:ActivityTab,sort:'top'|'lat
  const reads:Promise<{users:User[];posts:PostWithAuthor[]}>[]=[];
  if(!cursor.remoteDone)reads.push((async()=>{
   const page=id.startsWith('x:')?await fetchTwitterPostActivity(id,tab as 'quotes'|'reposts',cursor.remote,signal):await fetchBlueskyPostActivity(id,tab,cursor.remote,signal);
-  const rows=tab==='quotes'?page.posts:page.users;
-  cursor.remoteDone=!rows.some(row=>!seen.has(row.id))||!page.cursor||page.cursor===cursor.remote||cursor.remoteSeen!.includes(page.cursor);
+  cursor.remoteDone=!page.cursor||page.cursor===cursor.remote||cursor.remoteSeen!.includes(page.cursor);
   if(page.cursor)cursor.remoteSeen!.push(page.cursor);cursor.remote=page.cursor;
   return {users:page.users as User[],posts:page.posts.map(normalizeTimelineBlueskyPost)};
- })());
+ })().catch(error=>{cursor.remoteDone=true;throw error;}));
  if(!cursor.localDone)reads.push((async()=>{
   const posts=tab==='quotes'?await getPostQuotes(id,null,sort,cursor.localPage):[];
   const users=tab==='reposts'?await getPostReposters(id,null,cursor.localPage):[];
   cursor.localDone=!(tab==='quotes'?posts:users).some(row=>!seen.has(row.id))||(tab==='quotes'?posts.length<20:users.length<50);cursor.localPage++;
   return {posts,users};
- })());
- const results=await Promise.allSettled(reads);if(signal?.aborted)throw signal.reason;
+ })().catch(error=>{cursor.localDone=true;throw error;}));
+ const ready:{users:User[];posts:PostWithAuthor[]}[]=[];
+ const results=await Promise.allSettled(reads.map(read=>read.then(page=>{
+  ready.push(page);
+  if(!signal?.aborted&&onPartial)onPartial({users:[...new Map(ready.flatMap(part=>part.users).filter(user=>!seen.has(user.id)).map(user=>[user.id,user])).values()],posts:[...new Map(ready.flatMap(part=>part.posts).filter(post=>!seen.has(post.id)).map(post=>[post.id,post])).values()].sort((a,b)=>(sort==='top'?b.likesCount-a.likesCount:0)||b.createdAt.localeCompare(a.createdAt))});
+  return page;
+ })));if(signal?.aborted)throw signal.reason;
  const valid=results.flatMap(result=>result.status==='fulfilled'?[result.value]:[]),failure=results.find(result=>result.status==='rejected');
  if(failure&&!valid.some(page=>page.users.length||page.posts.length))throw failure.reason;
  const users=[...new Map(valid.flatMap(page=>page.users).map(user=>[user.id,user])).values()].filter(user=>!seen.has(user.id));
@@ -440,11 +410,6 @@ async function setProfilePin(userId:string,postId:string|null):Promise<void>{
   const result=await supabase.from('profiles').update({pinned_post_id:postId}).eq('id',userId).select('id').single();
   if(result.error)throw result.error;
 }
-
-// scheduledPosts
-async function getScheduledPosts():Promise<ScheduledPost[]> {const {data,error}=await supabase.rpc('get_scheduled_posts');if(error)throw error;return data??[];}
-async function cancelScheduledPost(id:string) {const {error}=await supabase.rpc('cancel_scheduled_post',{post_id:id});if(error)throw error;}
-async function reschedulePost(id:string,sendAt:string) {const {error}=await supabase.rpc('save_scheduled_post',{post_id:id,send_at:sendAt});if(error)throw error;}
 
 // polls
 async function discardPollImages(refs:string[]) {if(refs.length)await supabase.functions.invoke('poll-media',{body:{action:'discard',refs}});}
@@ -483,25 +448,5 @@ async function votePoll(postId:string,option:number) {
  return viewer;
 }
 
-export { getCommentsByPost };
-export { createComment };
-export { getCommentLikers };
-export type { CommentInput };
-export { getExternalPostActivity };
-export type { ActivityTab };
-export { hasExternalActivity };
-export type { ActivityCursor };
-export { isPostHighlighted };
-export { setPostHighlighted };
-export { getProfilePin };
-export { setProfilePin };
-export { profileHighlightsKey };
-export { postHighlightKey };
-export { profilePinKey };
-export { getScheduledPosts };
-export { cancelScheduledPost };
-export { reschedulePost };
-export { discardPollImages };
-export { preparePoll };
-export { readPoll };
-export { votePoll };
+export { createComment,discardPollImages,getCommentLikers,getCommentsByPost,getExternalPostActivity,getProfilePin,hasExternalActivity,isPostHighlighted,postHighlightKey,preparePoll,profileHighlightsKey,profilePinKey,readPoll,setPostHighlighted,setProfilePin,votePoll };
+export type { ActivityCursor,CommentInput };

@@ -1,9 +1,9 @@
-import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient,type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { boundedBody } from '../_shared/security.ts';
 type Row = Record<string, unknown>;
 const privateHeaders = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' };
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value);
-export function withoutCredentials(value: unknown): unknown {
+ function withoutCredentials(value: unknown): unknown {
     if (Array.isArray(value))
         return value.map(withoutCredentials);
     if (typeof value === 'string' && /^[{[]/.test(value.trim())) {
@@ -13,7 +13,7 @@ export function withoutCredentials(value: unknown): unknown {
         return value;
     return Object.fromEntries(Object.entries(value).filter(([key]) => !/(?:password|secret|token|jwt|api.?key|authorization|^auth$)/i.test(key)).map(([key, item]) => [key, ['content','text','body'].includes(key) ? item : withoutCredentials(item)]));
 }
-export async function paged(read: (offset: number) => Promise<Row[]>): Promise<Row[]> {
+ async function paged(read: (offset: number) => Promise<Row[]>): Promise<Row[]> {
     const rows: Row[] = [];
     for (let offset = 0;; offset += 500) {
         const page = await read(offset);
@@ -35,7 +35,7 @@ async function requireResult<T>(request: PromiseLike<{
         throw new Error('Missing export result');
     return data;
 }
-export async function handleExport(request: Request, makeClient:typeof createClient=createClient): Promise<Response> {
+ async function handleExport(request: Request, makeClient:typeof createClient=createClient): Promise<Response> {
     const origin = request.headers.get('origin') || '';
     const allowed = origin === 'https://toumeron.github.io' || /^http:\/\/(localhost|127\.0\.0\.1):(8080|4173)$/.test(origin);
     const headers = { ...privateHeaders, ...(allowed ? { 'Access-Control-Allow-Origin': origin } : {}), Vary: 'Origin' };

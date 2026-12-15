@@ -1,4 +1,4 @@
-import {AnnictCatalog,animeEntry,animeEpisodeNumber,animeTitleQueries,parseAnimeImport,fetchAnimeArtwork,type AnimeHistoryState,type AnimeHistoryEntry} from '../_shared/animeHistory.ts';
+import { animeEntry,animeEpisodeNumber,animeTitleQueries,AnnictCatalog,fetchAnimeArtwork,parseAnimeImport,type AnimeHistoryEntry,type AnimeHistoryState } from '../_shared/animeHistory.ts';
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store'};
 const reply=(status:number,body:unknown)=>Response.json(body,{status,headers:cors});
 

@@ -1,6 +1,5 @@
-import {supabase} from '@/lib/supabase';
-import {getCurrentUserId} from '@/lib/currentUser';
-import type {User} from '@/types';
+import { getCurrentUserId,supabase } from "@/lib/supabase";
+import type { User } from '@/types/index';
 export type Community={id:string;owner_id:string;name:string;description:string;cover_url:string;join_mode:'open'|'approval';member_count:number;created_at:string};
 export type CommunityMembership={community_id:string;user_id:string;role:'owner'|'moderator'|'member';status:'active'|'pending'|'invited'|'banned';pinned:boolean;spotlight:boolean;notifications:boolean};
 type MemberProfile={id:string;username:string;display_name:string;avatar_url:string;cover_url:string;bio:string;created_at:string;is_private:boolean;is_official:boolean};

@@ -5,14 +5,15 @@
   "type": "module",
   "scripts": {
     "build": "wrangler deploy --dry-run --outdir /private/tmp/lime-notification-cloudflare-build",
-    "login": "wrangler login",
-    "test": "node --test *.test.mjs",
-    "deploy": "node deploy-free.mjs"
+    "login": "wrangler login"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.104.1"
   },
   "devDependencies": {
     "wrangler": "4.149.0"
+  },
+  "overrides": {
+    "undici": "^7.30.1"
   }
 }

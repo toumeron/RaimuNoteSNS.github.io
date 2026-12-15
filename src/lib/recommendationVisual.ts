@@ -1,8 +1,8 @@
+import { isTopicId,type TopicId } from "@/lib/recommendations";
+import type { PostWithAuthor } from '@/types/index';
+import { privateMediaReference } from './privateMediaFetch';
 import prototypes from './recommendationVisualClassifierData.json';
-import type {PostWithAuthor} from '@/types';
-import {isTopicId,type TopicId} from "@/lib/recommendations";
-import {privateMediaReference} from './privateMediaFetch';
-import {isInstalledPwa} from './utils';
+import { isInstalledPwa } from './utils';
 export type RecommendationVisual={version:1;classifierVersion?:3;kind:string;topics:TopicId[];confidence:number;similarity:number;vector:number[]};
 export function visualSimilarity(a:number[],b:number[]):number {
  if(a.length!==512||b.length!==512||a.some(value=>!Number.isFinite(value))||b.some(value=>!Number.isFinite(value)))return 0;
@@ -54,7 +54,7 @@ export function readVisualCache(url:string):RecommendationVisual|undefined{
 }
 let dirty=false,saveTimer:ReturnType<typeof setTimeout>|undefined,idleSave:number|undefined;
 const flushHidden=()=>{if(document.hidden)flushVisualCache();};
-export function flushVisualCache(){
+ function flushVisualCache(){
  clearTimeout(saveTimer);saveTimer=undefined;
  if(typeof window!=='undefined'){
   if(idleSave!==undefined){window.cancelIdleCallback?.(idleSave);idleSave=undefined;}
@@ -90,16 +90,6 @@ export function restoreRecommendationVisuals(posts:PostWithAuthor[]):PostWithAut
  });
 }
 const restoredVectors=new WeakMap<number[],RecommendationVisual>();
-
-/** Do not download an 85 MiB model while opening a timeline. */
-export async function hasInstalledVisualModel():Promise<boolean>{
- try{
-  if(typeof caches==='undefined'||!await caches.has('transformers-cache'))return false;
-  const keys=await (await caches.open('transformers-cache')).keys();
-  const urls=keys.map(key=>key.url).filter(url=>url.includes('/Xenova/clip-vit-base-patch32/'));
-  return urls.some(url=>url.endsWith('/onnx/vision_model_quantized.onnx'))&&urls.some(url=>url.endsWith('/preprocessor_config.json'))&&urls.some(url=>url.endsWith('/config.json'));
- }catch{return false;}
-}
 
 /** Open-set classification: a nearest label is not evidence when all labels
  * are poor matches. Ambiguous media must not inherit a feed's full topic. */

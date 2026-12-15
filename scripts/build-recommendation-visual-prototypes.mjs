@@ -1,7 +1,7 @@
 // Run explicitly to regenerate the pinned CLIP text prototypes. No runtime
 // text model or remote inference API is needed by the application.
-import {readFile,writeFile} from 'node:fs/promises';
-import {env,AutoTokenizer,CLIPTextModelWithProjection} from '@huggingface/transformers';
+import { AutoTokenizer,CLIPTextModelWithProjection,env } from '@huggingface/transformers';
+import { readFile,writeFile } from 'node:fs/promises';
 const model='Xenova/clip-vit-base-patch32';
 const revision='d15189d7028b43f1d3e65039190477f6af591c2a';
 env.cacheDir='/private/tmp/lime-clip-cache';

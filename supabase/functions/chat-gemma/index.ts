@@ -1,9 +1,60 @@
-import { FRIEND_REPLY_INSTRUCTION } from "./../_shared/chatContext.ts";
-import { parseFriendResponse } from "./../_shared/chatContext.ts";
-import { requestModelWithFailover } from "./../_shared/chatContext.ts";
-import {boundedChatContext} from '../_shared/chatContext.ts';
-import { authenticate, quota, boundedBody } from '../_shared/security.ts';
-import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { createClient,type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { boundedChatContext,FRIEND_REPLY_INSTRUCTION,parseFriendResponse,requestModelWithFailover } from "../_shared/chatContext.ts";
+import { authenticate,boundedBody,quota } from '../_shared/security.ts';
+import { publicAddress,publicUrl } from "../link-preview/metadata.ts";
+
+const providers = new Set(['r.jina.ai', 'www.google.com', 'search.yahoo.co.jp',
+  'html.duckduckgo.com', 'lite.duckduckgo.com', 'www.bing.com', 'news.google.com',
+  'geocoding-api.open-meteo.com', 'api.open-meteo.com']);
+const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+
+/** Only fixed providers use fetch; never let an automatic redirect escape them. */
+ async function fetchTextWithTimeout(raw: string, headers: Record<string, string>, timeoutMs = 8000, transport: typeof fetch = fetch): Promise<string> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let url = publicUrl(raw);
+  for (let hop = 0; hop <= 4; hop++) {
+    if (url.protocol !== 'https:' || !providers.has(url.hostname) || url.port) throw new Error('Unsupported search provider');
+    const response = await transport(url, {method: 'GET', headers, redirect: 'manual', signal});
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      await response.body?.cancel();
+      if (!location) throw new Error('Missing redirect');
+      url = publicUrl(new URL(location, url).href);
+      continue;
+    }
+    if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error(`HTTP ${response.status}`); }
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let bytes = 0, text = '';
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) return text + decoder.decode();
+        bytes += value.byteLength;
+        if (bytes > MAX_TEXT_BYTES) throw new Error('Search response too large');
+        text += decoder.decode(value, {stream: true});
+      }
+    } finally { await reader.cancel(); }
+  }
+  throw new Error('Too many redirects');
+}
+
+type PageReader = (url: URL) => Promise<{status: number; location?: string; html: string}>;
+/** Arbitrary result pages use the existing DNS-pinned, bounded HTML reader. */
+ async function fetchSearchPage(raw: string, read?: PageReader): Promise<string> {
+  const reader = read ?? (await import("../link-preview/metadata.ts")).page;
+  let url = publicUrl(raw);
+  for (let hop = 0; hop <= 4; hop++) {
+    if (/^[\d.]+$/.test(url.hostname) && !publicAddress(url.hostname)) throw new Error('Private address');
+    const result = await reader(url);
+    if (result.status >= 300 && result.status < 400 && result.location) {
+      url = publicUrl(new URL(result.location, url).href);
+      continue;
+    }
+    if (result.status !== 200) throw new Error(`HTTP ${result.status}`);
+    return result.html;
+  }
+  throw new Error('Too many redirects');
+}
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -20,8 +71,6 @@ const SUMMARY_MAX_CHARS = 150
 const ANSWER_MAX_TOKENS = 1024
 const THINKING_ANSWER_MAX_TOKENS = 2200
 const THINKING_SUMMARY_MAX_CHARS = 900
-
-const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 const FAST_MODEL = "openai/gpt-oss-20b"
 const ADVANCED_MODEL = "openai/gpt-oss-120b"
 const SUMMARY_MODEL = FAST_MODEL
@@ -2079,7 +2128,7 @@ function formatProfileOnlyResult(queryTerms: string[], profiles: DbProfile[], ra
   ].join("\n")
 
   if (profiles.length === 0) {
-    return `${header}\n\n該当する公開投稿は見つかりませんでした。`
+    return `${header}\n\n`
   }
 
   const profileLines = profiles.slice(0, 5).map((profile) => [
@@ -2298,22 +2347,6 @@ function stripHtml(value: string) {
 
 type WebSearchProvider = "jina_google_search" | "google_html" | "yahoo_jp" | "duckduckgo_html" | "duckduckgo_lite" | "bing" | "google_news_rss"
 
-async function fetchTextWithTimeout(url: string, headers: Record<string, string>, timeoutMs = 8000): Promise<string> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers,
-      redirect: "follow",
-      signal: controller.signal,
-    })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    return await response.text()
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 function getHtmlAttribute(tag: string, name: string) {
   const escapedName = name.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")
@@ -2706,7 +2739,7 @@ async function enrichWebSearchItems(items: WebSearchItem[], limit: number): Prom
     }
 
     try {
-      const html = await fetchTextWithTimeout(item.url, searchHeaders(), 6000)
+      const html = await fetchSearchPage(item.url)
       const text = cleanWebText(html, 1800)
       if (text) return { ...item, snippet: [item.snippet, text].filter(Boolean).join(" ").slice(0, 2400) }
     } catch (_error) {

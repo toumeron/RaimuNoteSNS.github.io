@@ -1,6 +1,10 @@
 import type { Config } from "tailwindcss";
 import tailwindcssAnimate from "tailwindcss-animate"; // 1. importを追加
 
+// HEX values stay in CSS; build-derived RGB channels preserve opacity utilities.
+const themeColor = (name: string) =>
+  `rgb(var(--${name}-rgb) / <alpha-value>)`;
+
 export default {
   darkMode: "class",
   content: ["./pages/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./app/**/*.{ts,tsx}", "./src/**/*.{ts,tsx}"],
@@ -12,11 +16,11 @@ export default {
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
-        background: "hsl(var(--background))",
+        ring: themeColor("ring"),
+        background: themeColor("background"),
         foreground: "hsl(var(--foreground))",
         primary: {
-          DEFAULT: "hsl(var(--primary))",
+          DEFAULT: themeColor("primary"),
           foreground: "hsl(var(--primary-foreground))",
           soft: "hsl(var(--primary-soft))",
         },
@@ -46,14 +50,14 @@ export default {
           foreground: "hsl(var(--card-foreground))",
         },
         sidebar: {
-          DEFAULT: "hsl(var(--sidebar-background))",
+          DEFAULT: themeColor("sidebar-background"),
           foreground: "hsl(var(--sidebar-foreground))",
-          primary: "hsl(var(--sidebar-primary))",
+          primary: themeColor("sidebar-primary"),
           "primary-foreground": "hsl(var(--sidebar-primary-foreground))",
           accent: "hsl(var(--sidebar-accent))",
           "accent-foreground": "hsl(var(--sidebar-accent-foreground))",
           border: "hsl(var(--sidebar-border))",
-          ring: "hsl(var(--sidebar-ring))",
+          ring: themeColor("sidebar-ring"),
         },
       },
       borderRadius: {

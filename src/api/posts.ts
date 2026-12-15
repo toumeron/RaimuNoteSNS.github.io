@@ -1,28 +1,20 @@
-import { uploadPostVideo, discardPostVideo, deleteVideoPost } from "@/lib/mediaThumbnail";
+import { discardPollImages,getProfileReplyReposts,getReplyPost,isReplyPostId,preparePoll,REPLY_REPOST_SELECT,replyToPost,toggleReplyRepost } from "@/api/external-posts";
+import { validSchedule } from "@/components/PostPoll";
+import { validMapLocation,type MapBounds,type MapLocation,type MapPostPin } from "@/lib/mapLocation";
 import type { PreparedVideo } from "@/lib/mediaThumbnail";
-import { validSchedule } from "@/components/feed/PostPoll";
-import { isAccountReadOnly } from "@/lib/supabase";
-import { preparePoll, discardPollImages } from "@/api/external-posts";
-import { validatePollDraft, type PollDraft } from "@/lib/utils";
+import { deleteVideoPost,discardPostVideo,uploadPostMedia,uploadPostVideo } from "@/lib/mediaThumbnail";
 import type { AccountReadContext } from "@/lib/supabase";
-import { randomUUID } from "@/lib/utils";
-import { collectProfilePages } from "@/lib/utils";
-import { validMapLocation, type MapLocation, type MapBounds, type MapPostPin } from "@/lib/mapLocation";
-import { uploadPostMedia } from "@/lib/mediaThumbnail";
-import { getClientName } from "@/lib/utils";
-import type { PostWithAuthor } from '@/types';
-import type { User } from '@/types';
-import { supabase } from '@/lib/supabase';
-import { getCurrentUserId } from '@/lib/currentUser';
-import { getExternalPost, getExternalProfileReposts, isExternalPostId, toggleExternalRepost } from './external-posts';
-import { getReplyPost, getProfileReplyReposts, isReplyPostId, toggleReplyRepost, replyToPost, REPLY_REPOST_SELECT } from "@/api/external-posts";
+import { getCurrentUserId,isAccountReadOnly,supabase } from "@/lib/supabase";
+import { collectProfilePages,getClientName,randomUUID,validatePollDraft,type PollDraft } from "@/lib/utils";
+import type { PostWithAuthor,User } from '@/types/index';
+import { getExternalPost,getExternalProfileReposts,isExternalPostId,toggleExternalRepost } from './external-posts';
 
 export type FeedCursor = { createdAt: string; id: string };
 
 // Build after module initialization: reply readers can import this API through a cycle.
-function postSelectQuery() { return `
+function postSelectQuery(following = false) { return `
   *,
-  profiles:user_id (id, username, display_name, bio, avatar_url, cover_url, created_at, is_official, is_private),
+  profiles:user_id${following ? "!inner" : ""} (id, username, display_name, bio, avatar_url, cover_url, created_at, is_official, is_private${following ? ", followed_by:follows!follows_followee_id_fkey!inner(follower_id,approved)" : ""}),
   parent_reply:quoted_reply_id (${REPLY_REPOST_SELECT}),
   parent_post:parent_id (
     *,
@@ -196,42 +188,17 @@ export async function getFollowingFeed(page: number = 0, limit: number = 10, bef
   const from = before ? 0 : page * limit;
   const to = from + limit - 1;
 
-  const [{ data: followingData }, { data: followedByData }, { data: membershipsData }] = await Promise.all([
-    readWithSignal(supabase.from('follows').select('followee_id').eq('follower_id', userId),signal),
-    readWithSignal(supabase.from('follows').select('follower_id').eq('followee_id', userId),signal),
-    readWithSignal(supabase.from('memberships').select('creator_id').eq('member_id', userId),signal),
-  ]);
-  const followingIds = followingData?.map(f => f.followee_id).filter(Boolean) || [];
-  if (followingIds.length === 0) return [];
-  const authorsWhoFollowMe = followedByData?.map(f => f.follower_id) || [];
-  const creatorsIAmMemberOf = membershipsData?.map(m => m.creator_id) || [];
-
-  // 4. クエリ条件の組み立て
-  // 「フォローしている人の公開投稿」 OR 「フォローしており、かつ相手も自分をフォローしている限定公開投稿」
-  // OR 「フォローしており、かつ自分がメンバーになっているメンバー限定投稿」
-  let filterConditions = `and(user_id.in.(${followingIds.join(',')}),visibility.eq.public)`;
-
-  // 相互フォロー（相手が自分をフォローしている）の人がいれば、その人の限定公開投稿も加える
-  const mutualFollowIds = followingIds.filter(id => authorsWhoFollowMe.includes(id));
-  if (mutualFollowIds.length > 0) {
-    filterConditions += `,and(user_id.in.(${mutualFollowIds.join(',')}),visibility.eq.following)`;
-  }
-
-  // フォローしている人の中で、自分がメンバーになっている人のメンバー限定投稿も加える
-  const followingCreatorsIAmMemberOf = followingIds.filter(id => creatorsIAmMemberOf.includes(id));
-  if (followingCreatorsIAmMemberOf.length > 0) {
-    filterConditions += `,and(user_id.in.(${followingCreatorsIAmMemberOf.join(',')}),visibility.eq.members)`;
-  }
-
-  const postsRes = await readWithSignal(supabase
-      .from('posts')
-      .select(postSelectQuery()).is('community_id',null).or('parent_id.is.null,is_quote.eq.true')
-      .or(before
-        ? `and(or(${filterConditions}),or(created_at.lt.${before.createdAt},and(created_at.eq.${before.createdAt},id.lt.${before.id})))`
-        : filterConditions)
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false })
-      .range(from, to),signal);
+  // Filter on the relationship in the database instead of downloading an
+  // incomplete follow list and repeating it in a potentially oversized URL.
+  // The restrictive posts_enforce_audience policy checks current visibility.
+  let query = supabase.from('posts').select(postSelectQuery(true))
+    .is('community_id', null).or('parent_id.is.null,is_quote.eq.true')
+    .eq('profiles.followed_by.follower_id', userId)
+    .eq('profiles.followed_by.approved', true);
+  if (before) query = query.or(`created_at.lt.${before.createdAt},and(created_at.eq.${before.createdAt},id.lt.${before.id})`);
+  const postsRes = await readWithSignal(query
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false }).range(from, to), signal);
   if (postsRes.error) throw postsRes.error;
   const rows = postsRes.data ?? [];
   const { likedIds, repostedIds } = await getViewerReactions(userId, rows,signal);

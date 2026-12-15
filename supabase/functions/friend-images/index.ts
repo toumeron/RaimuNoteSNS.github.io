@@ -1,7 +1,7 @@
-import {authenticate,boundedBody,quota} from '../_shared/security.ts';
-import { findFriendPhoto } from "./../_shared/chatContext.ts";
+import { findFriendPhoto } from "../_shared/chatContext.ts";
+import { authenticate,boundedBody,quota } from '../_shared/security.ts';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS'};
-export async function handleFriendImages(req:Request):Promise<Response>{
+ async function handleFriendImages(req:Request):Promise<Response>{
  if(req.method==='OPTIONS')return new Response(null,{headers});
  if(req.method!=='POST')return new Response(null,{status:405,headers});
  const actor=await authenticate(req,headers,true);if(actor instanceof Response)return actor;

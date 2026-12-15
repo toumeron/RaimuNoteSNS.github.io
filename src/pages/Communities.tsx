@@ -1,20 +1,19 @@
-import {lazy,Suspense,useEffect,useRef,useState} from 'react';
-import {Link,useLocation,useNavigate,useParams,useSearchParams} from 'react-router-dom';
-import {useInfiniteQuery,useQuery,useQueryClient} from '@tanstack/react-query';
-import {ArrowLeft,ImagePlus,Loader2,MoreHorizontal,Plus,Search,X} from 'lucide-react';
-import {Dialog,DialogContent,DialogHeader,DialogTitle} from '@/components/ui/button';
-import {DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger} from '@/components/ui/button';
-import {Avatar,AvatarFallback,AvatarImage,PrivateAccountBadge} from '@/components/ui/avatar';
-import {PostCard} from '@/components/feed/PostCard';
-import {FollowButton} from '@/components/profile/ProfileHeader';
-import {useAuth} from '@/hooks/useAuth';
-import {getCommunityPosts} from '@/api/posts';
-import {communityAction,communityKeys,deleteCommunity,findCommunities,getCommunity,getCommunityMembers,getCommunitySpotlight,getMyCommunities,removeCommunityPost,saveCommunity,uploadCommunityImage,type Community} from '@/api/communities';
-import {toast} from 'sonner';
-import {CommunityIcon} from '@/components/communities/CommunityIcon';
-import {CommunityMediaGrid} from '@/components/communities/CommunityMediaGrid';
+import { communityAction,communityKeys,deleteCommunity,findCommunities,getCommunity,getCommunityMembers,getMyCommunities,removeCommunityPost,saveCommunity,uploadCommunityImage,type Community } from '@/api/communities';
+import { getCommunityPosts } from '@/api/posts';
+import { Avatar,AvatarFallback,AvatarImage,PrivateAccountBadge } from '@/components/avatar';
+import { Dialog,DialogContent,DialogHeader,DialogTitle,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger } from '@/components/button';
+import { CommunityIcon,CommunityMediaGrid } from "@/components/Community";
+import { PostCard } from '@/components/PostCard';
+import { FollowButton } from '@/components/ProfileHeader';
+import { useAuth } from '@/hooks/useAuth';
+import { useAppBackgroundMode } from "@/lib/appearance";
+import { useInfiniteQuery,useQuery,useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft,ImagePlus,Loader2,MoreHorizontal,Plus,Search } from 'lucide-react';
+import { lazy,Suspense,useEffect,useRef,useState } from 'react';
+import { Link,useLocation,useNavigate,useParams,useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 
-const SharedPostComposer=lazy(()=>import('@/components/feed/PostComposer').then(module=>({default:module.PostComposer})));
+const SharedPostComposer=lazy(()=>import('@/components/PostComposer').then(module=>({default:module.PostComposer})));
 const href=(id:string)=>`/communities/${id}`;
 const useMine=()=>{const {user}=useAuth();return useQuery({queryKey:communityKeys.mine(user?.id??''),queryFn:getMyCommunities,enabled:!!user,staleTime:30000});};
 function useRefresh(){const qc=useQueryClient();return async()=>{await Promise.all([qc.invalidateQueries({queryKey:communityKeys.all}),qc.invalidateQueries({queryKey:['community-posts']}),qc.invalidateQueries({queryKey:['community-spotlight']})]);};}
@@ -79,12 +78,16 @@ function Detail({community}:{community:Community}){
  const leave=()=>{if(window.confirm('このコミュニティから退会しますか？'))void op.run(()=>communityAction(community.id,'leave'))};
  return <><Cover community={community}/><section className="community-summary"><h2>{community.name}</h2>{community.description&&<p>{community.description}</p>}<div className="community-summary-actions"><Link className="community-members-link" to={`${href(community.id)}/members`}><span className="community-avatar-stack">{members.data?.slice(0,5).map(m=><Avatar key={m.user.id} userId={m.user.id}><AvatarImage src={m.user.avatarUrl}/><AvatarFallback>{m.user.displayName[0]}</AvatarFallback></Avatar>)}</span><span><b>{community.member_count.toLocaleString()}</b> 人のメンバー</span></Link><div className="community-controls"><button className="community-pill" disabled={op.busy||mine.isPending||membership?.status==='banned'||active&&membership.role==='owner'} onClick={()=>active?leave():membership?.status==='pending'?leave():void op.run(()=>communityAction(community.id,'join'))}>{active?'参加済み':membership?.status==='banned'?'参加できません':membership?.status==='pending'?'申請を取り消す':membership?.status==='invited'?'招待を承諾':community.join_mode==='approval'?'参加を申請':'参加する'}</button></div></div></section><Tabs sticky value={tab} items={[["top","話題のポスト"],["latest","最新"],["media","メディア"]]} onChange={v=>setParams(previous=>{const p=new URLSearchParams(previous);p.set('tab',v);return p;})}/><div className="community-tab-panel">{active&&tab!=='media'&&<Suspense fallback={<Loading/>}><SharedPostComposer key={community.id} communityId={community.id} homeInline onSuccess={()=>void refresh()}/></Suspense>}<Feed showCommunityLabel={false} ids={[community.id]} names={{[community.id]:community.name}} sort={tab==='top'?'top':'latest'} media={tab==='media'} search={params.get('q')??''}/></div></>;
 }
+function MemberActions({children}:{children:React.ReactNode}){
+ const backgroundMode=useAppBackgroundMode();
+ return backgroundMode?<div className="community-member-actions">{children}</div>:<>{children}</>;
+}
 function Members({community}:{community:Community}){
  const [params,setParams]=useSearchParams(),mine=useMine(),op=useOperation();
  const membership=mine.data?.memberships.find(m=>m.community_id===community.id),manager=membership?.status==='active'&&membership.role!=='member';
  const tab=params.get('tab')==='moderators'?'moderators':params.get('tab')==='pending'&&manager?'pending':'all',search=params.get('q')??'';
  const query=useInfiniteQuery({queryKey:['communities','members',community.id,tab,search],queryFn:({pageParam,signal})=>getCommunityMembers(community.id,pageParam,tab,search,signal),initialPageParam:0,getNextPageParam:(last,_all,page)=>last.length===40?page+1:undefined});
- return <><Tabs value={tab} items={manager?[["all","すべて"],["moderators","モデレーター"],["pending","参加申請"]]:[["all","すべて"],["moderators","モデレーター"]]} onChange={v=>setParams(previous=>{const p=new URLSearchParams(previous);p.set('tab',v);return p;})}/>{query.isPending?<Loading/>:query.isError?<ErrorState retry={query.refetch}/>:<>{query.data.pages.flat().map(m=><div className="community-member" key={m.user.id}><Link to={`/u/${encodeURIComponent(m.user.username)}`}><Avatar userId={m.user.id}><AvatarImage src={m.user.avatarUrl}/><AvatarFallback>{m.user.displayName[0]}</AvatarFallback></Avatar><div><strong>{m.user.displayName}{m.user.isPrivate&&<PrivateAccountBadge/>}<small>{m.role==='owner'?'管理者':m.role==='moderator'?'モデレーター':m.status==='invited'?'招待中':'メンバー'}</small></strong><span>@{m.user.username}</span></div></Link>{m.status==='active'?<FollowButton userId={m.user.id}/>:manager&&<button className="community-pill" disabled={op.busy} onClick={()=>void op.run(()=>communityAction(community.id,m.status==='pending'?'approve':'reject',m.user.id))}>{m.status==='pending'?'承認':'招待を取り消す'}</button>}{manager&&m.role!=='owner'&&m.status==='active'&&<DropdownMenu><DropdownMenuTrigger asChild><button className="community-header-button" aria-label={`${m.user.displayName}のメンバー管理`}><MoreHorizontal/></button></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={8} collisionPadding={12} className="community-context-menu z-[600]">{membership?.role==='owner'&&<DropdownMenuItem disabled={op.busy} onSelect={()=>void op.run(()=>communityAction(community.id,m.role==='moderator'?'demote':'promote',m.user.id))}>{m.role==='moderator'?'モデレーターを解除':'モデレーターにする'}</DropdownMenuItem>}<DropdownMenuItem disabled={op.busy} onSelect={()=>{if(window.confirm('このメンバーをコミュニティから退出させますか？'))void op.run(()=>communityAction(community.id,'remove',m.user.id))}}>コミュニティから退出させる</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</div>)}{query.data.pages.flat().length===0&&<p className="community-empty">該当するメンバーはいません。</p>}{query.hasNextPage&&<button className="community-more" disabled={query.isFetchingNextPage} onClick={()=>void query.fetchNextPage()}>さらに表示</button>}</>}</>;
+ return <><Tabs value={tab} items={manager?[["all","すべて"],["moderators","モデレーター"],["pending","参加申請"]]:[["all","すべて"],["moderators","モデレーター"]]} onChange={v=>setParams(previous=>{const p=new URLSearchParams(previous);p.set('tab',v);return p;})}/>{query.isPending?<Loading/>:query.isError?<ErrorState retry={query.refetch}/>:<>{query.data.pages.flat().map(m=><div className="community-member" key={m.user.id}><Link to={`/u/${encodeURIComponent(m.user.username)}`}><Avatar userId={m.user.id}><AvatarImage src={m.user.avatarUrl}/><AvatarFallback>{m.user.displayName[0]}</AvatarFallback></Avatar><div><strong>{m.user.displayName}{m.user.isPrivate&&<PrivateAccountBadge/>}<small>{m.role==='owner'?'管理者':m.role==='moderator'?'モデレーター':m.status==='invited'?'招待中':'メンバー'}</small></strong><span>@{m.user.username}</span></div></Link><MemberActions>{m.status==='active'?<FollowButton userId={m.user.id}/>:manager&&<button className="community-pill" disabled={op.busy} onClick={()=>void op.run(()=>communityAction(community.id,m.status==='pending'?'approve':'reject',m.user.id))}>{m.status==='pending'?'承認':'招待を取り消す'}</button>}{manager&&m.role!=='owner'&&m.status==='active'&&<DropdownMenu><DropdownMenuTrigger asChild><button className="community-header-button" aria-label={`${m.user.displayName}のメンバー管理`}><MoreHorizontal/></button></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={8} collisionPadding={12} className="community-context-menu z-[600]">{membership?.role==='owner'&&<DropdownMenuItem disabled={op.busy} onSelect={()=>void op.run(()=>communityAction(community.id,m.role==='moderator'?'demote':'promote',m.user.id))}>{m.role==='moderator'?'モデレーターを解除':'モデレーターにする'}</DropdownMenuItem>}<DropdownMenuItem disabled={op.busy} onSelect={()=>{if(window.confirm('このメンバーをコミュニティから退出させますか？'))void op.run(()=>communityAction(community.id,'remove',m.user.id))}}>コミュニティから退出させる</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</MemberActions></div>)}{query.data.pages.flat().length===0&&<p className="community-empty">該当するメンバーはいません。</p>}{query.hasNextPage&&<button className="community-more" disabled={query.isFetchingNextPage} onClick={()=>void query.fetchNextPage()}>さらに表示</button>}</>}</>;
 }
 export default function Communities(){
  const {pathname}=useLocation(),{communityId}=useParams(),[params,setParams]=useSearchParams(),mine=useMine(),[draft,setDraft]=useState(params.get('q')??'');
@@ -96,4 +99,4 @@ export default function Communities(){
  return <section className="community-page" aria-label="コミュニティ">{searchBox&&<form className="community-search" onSubmit={e=>{e.preventDefault();setParams(previous=>{const p=new URLSearchParams(previous);p.set('q',draft.trim());if(!communityId)p.set('tab','discover');return p;})}}><Search/><input aria-label={members?'アカウントを検索':'コミュニティを検索'} placeholder={members?'アカウントを検索':communityId?'コミュニティ内を検索':'コミュニティを検索'} value={draft} onChange={e=>setDraft(e.target.value)}/></form>}{communityId?(detail.isPending?<Loading/>:detail.isError?<ErrorState retry={detail.refetch}/>:!detail.data?<p className="community-empty">コミュニティが見つかりません。</p>:members?<Members community={detail.data}/>:<Detail community={detail.data}/>):<Home/>}{!communityId&&params.has('create')&&<Editor onClose={closeEditor}/>} {!!detail.data&&manager&&params.has('edit')&&<Editor community={detail.data} onClose={closeEditor}/>}</section>;
 }
 
-export {Feed as CommunityPostFeed};
+export { Feed as CommunityPostFeed };

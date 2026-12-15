@@ -1,31 +1,31 @@
-import { registerPwa } from '@/lib/registerPwa';
-import { startFriendCloudSync } from "@/lib/aiFriends";
-import { useSnowEffect } from "@/components/ui/button";
-import { AccountSuspensionFeedback, PostOverlay, AppLayout } from "@/components/layout/AppLayout";
-import { PostOverlayContext } from "@/components/layout/DesktopLayoutContext";
-import { ComposerIcon, PostCardSkeleton } from "@/components/feed/PostPoll";
-import { installPwaMemoryManagement, pwaQueryGcTime, cn, shouldRetryRead } from "@/lib/utils";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, Component } from "react";
-import { createPortal } from "react-dom";
-import { SonnerToaster as Sonner, Toaster, TooltipProvider } from "@/components/ui/button";
-import { AuthProvider, useAuth } from "@/hooks/useAuth";
-import { ThemeProvider } from "next-themes";
+import { AccountSuspensionFeedback,AppLayout,PostOverlay } from "@/components/AppLayout";
+import { Avatar,AvatarFallback,AvatarImage } from "@/components/avatar";
+import { SonnerToaster as Sonner,Toaster,TooltipProvider,useSnowEffect } from "@/components/button";
+import { PostOverlayContext } from "@/components/DesktopLayoutContext";
+import { ComposerIcon,PostCardSkeleton } from "@/components/PostPoll";
+import { OfflineBookmarkContext } from "@/components/QuotedPost";
+import { SpaceProvider } from "@/components/SpaceProvider";
+import { AuthProvider,useAuth } from "@/hooks/useAuth";
 import { useOSNotification } from "@/hooks/useOSNotification";
-import Feed from "@/pages/Feed";
-import { SpaceProvider } from "@/components/spaces/SpaceProvider";
-import { X, PenSquare } from "lucide-react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { type PostWithAuthor } from "@/types/index";
-import { supabase, type AccountReadContext } from "@/lib/supabase";
 import { useScrollDirection } from "@/hooks/useViewportWidth";
-import { OfflineBookmarkContext } from "@/components/feed/QuotedPost";
-import { MEDIA_VIEWER_EVENT, type MediaViewerSelection } from "@/lib/mediaThumbnail";
+import { startFriendCloudSync } from "@/lib/aiFriends";
+import { AppBackgroundAppearance,useAppBackground } from "@/lib/appearance";
+import { MEDIA_VIEWER_EVENT,type MediaViewerSelection } from "@/lib/mediaThumbnail";
+import { registerPwa } from '@/lib/registerPwa';
+import { supabase,type AccountReadContext } from "@/lib/supabase";
+import { cn,installPwaMemoryManagement,pwaQueryGcTime,shouldRetryRead } from "@/lib/utils";
+import Feed from "@/pages/Feed";
+import { type PostWithAuthor } from "@/types/index";
+import { QueryClient,QueryClientProvider } from "@tanstack/react-query";
+import { PenSquare,X } from "lucide-react";
+import { ThemeProvider } from "next-themes";
+import { Component,lazy,Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { BrowserRouter,Navigate,Route,Routes,useLocation,useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 // App
-export {PostOverlay,PostComposer} from "@/components/layout/AppLayout";
+export { PostComposer,PostOverlay } from "@/components/AppLayout";
 
 
 const AuthPage = lazy(() => import("./pages/Auth"));
@@ -45,7 +45,7 @@ const Notifications = lazy(() => import("@/pages/Topics").then(module => ({defau
 const WatchHistory = lazy(() => import("./pages/WatchHistory"));
 const AccountAboutPage = lazy(() => import("@/pages/Profile").then(module => ({default: module.AccountAboutPage})));
 const FollowersFollowingPage = lazy(() => import("@/pages/Bookmarks").then(module => ({default: module.FollowersFollowingPage})));
-const SpacePage = lazy(() => import("@/components/spaces/SpaceProvider").then(module => ({default: module.SpacePage})));
+const SpacePage = lazy(() => import("@/components/SpaceProvider").then(module => ({default: module.SpacePage})));
 
 const Communities = lazy(() => import("./pages/Communities"));
 const LimeMaps = lazy(() => import("./pages/LimeMaps"));
@@ -54,6 +54,13 @@ const TermsPage = lazy(() => import("./pages/terms"));
 const LimeProLanding = lazy(() => import("./pages/LimePro"));
 const MediaViewer = lazy(() => import("./pages/MediaViewer"));
 
+
+function AppAppearance() {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  useAppBackground(user?.id, !/^\/(?:messages|chat)(?:\/|$)/i.test(pathname));
+  return <AppBackgroundAppearance />;
+}
 
 function RouteLoading() {
   return <div role="status" aria-label="読み込み中"><PostCardSkeleton /><PostCardSkeleton /><PostCardSkeleton /></div>;
@@ -127,7 +134,7 @@ const configurePlaybackAudioSession = () => {
   }
 };
 
-export function BackgroundMediaRoot({ children }: { children: ReactNode }) {
+ function BackgroundMediaRoot({ children }: { children: ReactNode }) {
   const [activeMedia, setActiveMedia] = useState<BackgroundMediaItem | null>(null);
   const activeMediaRef = useRef<BackgroundMediaItem | null>(null);
 
@@ -284,7 +291,7 @@ interface IncomingLimeDrop {
   };
 }
 
-export const LimeDropReceiver = () => {
+ const LimeDropReceiver = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [drops, setDrops] = useState<IncomingLimeDrop[]>([]);
@@ -666,7 +673,7 @@ export const LimeDropReceiver = () => {
 
 // Snowflakes are irregular aggregates, with wind/drag integrated over time.
 // Keep drawing off React's render path and stop work when the page is hidden.
-export function SnowEffect() {
+ function SnowEffect() {
   const enabled = useSnowEffect();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hidden, setHidden] = useState(() => document.visibilityState === 'hidden');
@@ -941,6 +948,7 @@ const shouldHideFAB = isChatPage || isAuthPage || isTermsPage || isMediaPage || 
       <ScrollToTop />
 
       <AuthProvider>
+        <AppAppearance />
         <SpaceProvider>
         <FriendCloudSync />
         <AccountSuspensionFeedback />
@@ -1029,7 +1037,7 @@ export default App;
 
 
 // MediaLightboxRoot
-const Viewer=lazy(()=>import("@/components/media/MediaLightbox").then(module=>({default:module.MediaLightbox})));
+const Viewer=lazy(()=>import("@/components/MediaLightbox").then(module=>({default:module.MediaLightbox})));
 function Loading({onClose,failed=false}:{onClose:()=>void;failed?:boolean}){
  return createPortal(<div role="status" className="fixed inset-0 z-[2147483500] flex items-center justify-center bg-black text-white"><span>{failed?'画像・動画の画面を読み込めませんでした':'読み込み中…'}</span><button type="button" onClick={onClose} aria-label="メディアを閉じる" className="absolute right-4 top-[max(16px,env(safe-area-inset-top))] rounded-full bg-white/15 px-4 py-2">閉じる</button></div>,document.body);
 }
@@ -1094,14 +1102,17 @@ function dismissNotificationToasts(ids?:string[]){
  for(const [key,timer]of timers)if(!ids||ids.some(id=>key===`notification-${id}`)){clearTimeout(timer);toast.dismiss(key);timers.delete(key);}
 }
 
-export { registerPwa };
-export { refreshNotificationBadge };
-export { showNotificationToast };
-export { dismissNotificationToasts };
+export { dismissNotificationToasts,refreshNotificationBadge,registerPwa,showNotificationToast };
 
 function FriendCloudSync(){
  const {user}=useAuth();
  useEffect(()=>user?.id?startFriendCloudSync(user.id):undefined,[user?.id]);
- useEffect(()=>{const error=()=>toast.error('フレンド情報を同期できませんでした。接続が戻ったら再同期します。',{id:'friend-cloud-sync'});window.addEventListener('lime-friend-sync-error',error);return()=>window.removeEventListener('lime-friend-sync-error',error)},[]);
+ useEffect(()=>{
+  const owner=user?.id;if(!owner)return;
+  const error=(event:Event)=>{if((event as CustomEvent<{owner:string}>).detail?.owner===owner)toast.error('フレンド情報を同期できませんでした。変更内容はこの端末に保存されています。',{id:'friend-cloud-sync'});};
+  const success=(event:Event)=>{if((event as CustomEvent<{owner:string}>).detail?.owner===owner)toast.dismiss('friend-cloud-sync');};
+  window.addEventListener('lime-friend-sync-error',error);window.addEventListener('lime-friend-sync-success',success);
+  return()=>{window.removeEventListener('lime-friend-sync-error',error);window.removeEventListener('lime-friend-sync-success',success);toast.dismiss('friend-cloud-sync');};
+ },[user?.id]);
  return null;
 }

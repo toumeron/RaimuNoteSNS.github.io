@@ -1,25 +1,19 @@
-import {xProfile as resolveAliasXProfile} from './fxTwitter';
-import {searchAccountAliasHandles} from "@/lib/utils";
-import {searchSavedAccounts} from "@/lib/externalAccounts";
-import {normalizeAccountText} from "@/lib/utils";
-import {TransientCache} from "@/lib/utils";
 import { relayBlueskySearch } from "@/api/search-news";
-import { isAccountReadOnly } from "@/lib/supabase";
+import { searchSavedAccounts } from "@/lib/externalAccounts";
 import { extractPostMapLocation } from "@/lib/mapLocation";
-import { cloudExternalHandles, saveExternalProviderHandles } from './externalAccounts';
-import {externalFetch, accountSearchScore} from './utils';
-import {isXActor,isXId,xFeed,xProfile,xThread,xConversationPage,xFollowList,configuredXHandles,searchX} from './fxTwitter';
-import { searchMisskey, configuredMisskeyHandles, isMisskeyActor, isMisskeyId, misskeyFeed, misskeyProfile, misskeyThread, misskeyFollowList, misskeyRequest, mapMisskeyNote, type MisskeyNote, misskeyEnabled, misskeyViewer, likeMisskey, unlikeMisskey, misskeyFollowState, followMisskey, unfollowMisskey } from './misskey';
-import { singlePreviewUrl, previewUrlMatches, type LinkPreview } from "@/lib/mediaThumbnail";
-import {TOPICS,matchingTopics,type TopicId} from "@/lib/recommendations";
+import { previewUrlMatches,singlePreviewUrl,type LinkPreview } from "@/lib/mediaThumbnail";
+import { matchingTopics,TOPICS,type TopicId } from "@/lib/recommendations";
+import { isAccountReadOnly,requireLimePro } from "@/lib/supabase";
+import { normalizeAccountText,searchAccountAliasHandles,TransientCache } from "@/lib/utils";
+import type { PostWithAuthor } from '@/types/index';
+import { cloudExternalHandles,configuredMisskeyHandles,configuredXHandles,followMisskey,isMisskeyActor,isMisskeyId,isXActor,isXId,likeMisskey,mapMisskeyNote,misskeyEnabled,misskeyFeed,misskeyFollowList,misskeyFollowState,misskeyProfile,misskeyRequest,misskeyThread,misskeyViewer,xProfile as resolveAliasXProfile,searchMisskey,searchX,unfollowMisskey,unlikeMisskey,xConversationPage,xFeed,xFollowList,xProfile,xThread,type MisskeyNote } from './externalAccounts';
 import { ACTIVE_ACCOUNT_KEY } from './savedAccounts';
-// 初期状態ではBlueskyアカウントを1件も登録しない。
-// BSKY_AUTHOR_HANDLE は既存コードとの互換性のためだけに残し、既定の登録先には使用しない。
-export const BSKY_AUTHOR_HANDLES = [] as const;
-export const BSKY_AUTHOR_HANDLE = 'jp.bsky.app';
-export const BSKY_PUBLIC_API = 'https://public.api.bsky.app/xrpc';
+import { accountSearchScore,externalFetch } from './utils';
+
+const BSKY_AUTHOR_HANDLE = 'jp.bsky.app';
+ const BSKY_PUBLIC_API = 'https://public.api.bsky.app/xrpc';
 const BSKY_SEARCH_API = 'https://api.bsky.app/xrpc';
-export const BSKY_HANDLES_STORAGE_KEY = 'lime_bluesky_author_handles';
+ const BSKY_HANDLES_STORAGE_KEY = 'lime_bluesky_author_handles';
 
 // 自分のBlueskyアカウントでログイン(アプリパスワード認証)した際のセッション情報。
 // ログイン/セッション更新/ログアウトは公式PDSエンドポイント(bsky.social)に対して行う。
@@ -47,7 +41,7 @@ export function normalizeBlueskyHandle(value: string): string {
   return normalized;
 }
 
-export function getConfiguredBlueskyHandles(): string[] {
+ function getConfiguredBlueskyHandles(): string[] {
   const cloud = cloudExternalHandles('bluesky');
   if (cloud !== null) return cloud;
   if (typeof window === 'undefined') {
@@ -73,10 +67,6 @@ export function getConfiguredBlueskyHandles(): string[] {
   }
 }
 
-export async function saveConfiguredBlueskyHandles(handles: string[]): Promise<string[]> {
-  return saveExternalProviderHandles('bluesky', handles.map(normalizeBlueskyHandle).filter(Boolean));
-}
-
 // ------------------------------------------------------------------
 // 自分のBlueskyアカウントでのログイン(アプリパスワード認証)
 // ------------------------------------------------------------------
@@ -87,6 +77,19 @@ export interface BlueskySession {
   email?: string;
   accessJwt: string;
   refreshJwt: string;
+  pdsUrl?: string;
+}
+
+function sessionPdsUrl(doc:unknown):string|undefined{
+ const services=(doc as {service?:{id?:string;type?:string;serviceEndpoint?:unknown}[]}|null)?.service;
+ if(!Array.isArray(services))return;
+ const endpoint=services.find(service=>service.type==='AtprotoPersonalDataServer'&&service.id?.endsWith('#atproto_pds'))?.serviceEndpoint;
+ if(typeof endpoint!=='string')return;
+ try{const url=new URL(endpoint);if(url.protocol==='https:'&&!url.username&&!url.password)return url.origin;}catch{/* Keep the existing entry point for legacy sessions. */}
+}
+function sessionPdsApi(session:BlueskySession){
+ try{if(session.pdsUrl){const url=new URL(session.pdsUrl);if(url.protocol==='https:'&&!url.username&&!url.password)return `${url.origin}/xrpc`;}}catch{/* Legacy or invalid metadata falls back to the login entry point. */}
+ return BSKY_PDS_API;
 }
 
 export function getStoredBlueskySession(): BlueskySession | null {
@@ -127,8 +130,11 @@ function saveBlueskySession(session: BlueskySession | null) {
  * 通常のアカウントパスワードではなく、Bluesky側で発行する「アプリパスワード」を使う想定。
  * (https://bsky.app/settings/app-passwords)
  */
-export async function loginToBluesky(identifierRaw: string, appPassword: string): Promise<BlueskySession> {
+export async function loginToBluesky(identifierRaw: string, appPassword: string, options?:{owner?:string;signal?:AbortSignal}): Promise<BlueskySession> {
   const owner = window.localStorage.getItem(ACTIVE_ACCOUNT_KEY);
+  if(options?.owner&&options.owner!==owner)throw new Error('アカウントが切り替わりました。もう一度お試しください');
+  await requireLimePro(owner,options?.signal);
+  if(window.localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==owner)throw new Error('アカウントが切り替わりました。もう一度お試しください');
   const identifier = normalizeBlueskyHandle(identifierRaw) || identifierRaw.trim();
   if (!identifier || !appPassword.trim()) {
     throw new Error('ユーザー名とアプリパスワードを入力してください');
@@ -138,6 +144,7 @@ export async function loginToBluesky(identifierRaw: string, appPassword: string)
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ identifier, password: appPassword.trim() }),
+    signal: options?.signal,
   });
 
   if (!response.ok) {
@@ -153,7 +160,9 @@ export async function loginToBluesky(identifierRaw: string, appPassword: string)
     email?: string;
     accessJwt: string;
     refreshJwt: string;
+    didDoc?: unknown;
   };
+  if(!data.did||!data.handle||!data.accessJwt||!data.refreshJwt)throw new Error('Blueskyのログイン応答が不正です');
 
   const session: BlueskySession = {
     did: data.did,
@@ -161,8 +170,10 @@ export async function loginToBluesky(identifierRaw: string, appPassword: string)
     email: data.email,
     accessJwt: data.accessJwt,
     refreshJwt: data.refreshJwt,
+    pdsUrl:sessionPdsUrl(data.didDoc),
   };
 
+  await requireLimePro(owner,options?.signal);
   if (window.localStorage.getItem(ACTIVE_ACCOUNT_KEY) !== owner) throw new Error('アカウントが切り替わりました。もう一度ログインしてください');
   saveBlueskySession(session);
   return session;
@@ -173,31 +184,33 @@ export async function loginToBluesky(identifierRaw: string, appPassword: string)
  * refreshJwtの失効が確認できた場合だけ保存セッションを削除する。一時的な失敗では保持する。
  */
 let sessionRefresh: {token:string;owner:string|null;promise:Promise<BlueskySession|null>}|null=null;
-export async function refreshBlueskySession(): Promise<BlueskySession | null> {
+ async function refreshBlueskySession(): Promise<BlueskySession | null> {
   const current=getStoredBlueskySession();
   if(!current)return null;
   const owner=window.localStorage.getItem(ACTIVE_ACCOUNT_KEY);
   if(sessionRefresh?.token===current.refreshJwt&&sessionRefresh.owner===owner)return sessionRefresh.promise;
   const stillCurrent=()=>window.localStorage.getItem(ACTIVE_ACCOUNT_KEY)===owner&&getStoredBlueskySession()?.refreshJwt===current.refreshJwt;
   const perform=async()=>{
+    await requireLimePro(owner);
     if(!stillCurrent()){
       const latest=getStoredBlueskySession();
       return window.localStorage.getItem(ACTIVE_ACCOUNT_KEY)===owner&&latest?.did===current.did?latest:null;
     }
-    const response=await fetch(`${BSKY_PDS_API}/com.atproto.server.refreshSession`,{method:'POST',headers:{Authorization:`Bearer ${current.refreshJwt}`}});
+    const response=await fetch(`${sessionPdsApi(current)}/com.atproto.server.refreshSession`,{method:'POST',headers:{Authorization:`Bearer ${current.refreshJwt}`}});
     if(!response.ok){
       const error=await response.clone().json().catch(()=>({}));
       // Network/server/rate-limit failures do not invalidate saved login credentials.
       if((response.status===400||response.status===401)&&['ExpiredToken','InvalidToken','AccountTakedown'].includes(error.error)&&stillCurrent())saveBlueskySession(null);
       throw new Error(`Blueskyのログイン更新に失敗しました (${response.status})`);
     }
-    const data=await response.json() as BlueskySession;
+    const data=await response.json() as BlueskySession&{didDoc?:unknown};
     if(!data.did||!data.handle||!data.accessJwt||!data.refreshJwt)throw new Error('Blueskyのログイン更新の応答が不正です');
     if(!stillCurrent()){
       const latest=getStoredBlueskySession();
       return window.localStorage.getItem(ACTIVE_ACCOUNT_KEY)===owner&&latest?.did===current.did?latest:null;
     }
-    const session={...current,...data};saveBlueskySession(session);return session;
+    await requireLimePro(owner);if(!stillCurrent())return null;
+    const session={...current,...data,pdsUrl:sessionPdsUrl(data.didDoc)??current.pdsUrl};saveBlueskySession(session);return session;
   };
   const promise=typeof navigator!=='undefined'&&navigator.locks
     ?navigator.locks.request(`lime-bluesky-refresh:${owner??'guest'}`,perform).then(result=>result):perform();
@@ -212,7 +225,7 @@ export async function logoutFromBluesky(): Promise<void> {
   if (!current) return;
 
   try {
-    await fetch(`${BSKY_PDS_API}/com.atproto.server.deleteSession`, {
+    await fetch(`${sessionPdsApi(current)}/com.atproto.server.deleteSession`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${current.refreshJwt}` },
     });
@@ -227,7 +240,7 @@ export async function logoutFromBluesky(): Promise<void> {
  * いいね・リポスト・フォローなど、ログインが必要な機能を今後実装する際に使う想定。
  * accessJwtが失効している場合は1回だけrefreshSessionを試みてから再実行する。
  */
-export async function authorizedBlueskyFetch(
+ async function authorizedBlueskyFetch(
   endpoint: string,
   init: RequestInit = {}
 ): Promise<Response> {
@@ -235,22 +248,31 @@ export async function authorizedBlueskyFetch(
   if (!session) {
     throw new Error('Blueskyにログインしていません');
   }
+  const owner=window.localStorage.getItem(ACTIVE_ACCOUNT_KEY);
+  const assertCurrent=()=>{if(window.localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==owner||getStoredBlueskySession()?.did!==session.did)throw new Error('Blueskyの連携アカウントが切り替わりました');};
 
-  const call = (accessJwt: string) =>
-    fetch(`${BSKY_PDS_API}/${endpoint}`, {
+  const call = async (accessJwt: string,pdsSession=session) => {
+    await requireLimePro(owner,init.signal??undefined);
+    assertCurrent();
+    return fetch(`${sessionPdsApi(pdsSession)}/${endpoint}`, {
       ...init,
       headers: {
         ...(init.headers || {}),
         Authorization: `Bearer ${accessJwt}`,
       },
     });
+  };
 
   let response = await call(session.accessJwt);
+  assertCurrent();
 
   if (await isExpiredOrInvalidTokenResponse(response)) {
+    assertCurrent();
     const refreshed = await refreshBlueskySession();
+    assertCurrent();
     if (!refreshed) throw new Error('Blueskyのセッションが失効しました。再度ログインしてください');
-    response = await call(refreshed.accessJwt);
+    response = await call(refreshed.accessJwt,refreshed);
+    assertCurrent();
   }
 
   return response;
@@ -283,7 +305,7 @@ async function isExpiredOrInvalidTokenResponse(response: Response): Promise<bool
 // PDSがネイティブに処理するメソッドなので、このヘッダーは不要かつ付けない。
 const BSKY_APPVIEW_PROXY_DID = 'did:web:api.bsky.app#bsky_appview';
 
-async function authorizedBlueskyAppViewFetch(
+ async function authorizedBlueskyAppViewFetch(
   endpoint: string,
   init: RequestInit = {}
 ): Promise<Response> {
@@ -313,12 +335,12 @@ async function authorizedBlueskyAppViewFetch(
 // - 「自分は既にいいね/フォロー済みか」は、公開の getPostThread / getProfile を
 //   認証付きで呼んだ際に返る viewer.like / viewer.following (レコードのuri)で判定する。
 
-export type BlueskyPostViewerState = {
+ type BlueskyPostViewerState = {
   likeUri: string | null;
   cid: string | null;
 };
 
-export type BlueskyActorViewerState = {
+ type BlueskyActorViewerState = {
   followUri: string | null;
 };
 
@@ -537,10 +559,10 @@ export async function unfollowBlueskyUser(followUri: string): Promise<void> {
 }
 
 export type BlueskyMappedPost = {
-  externalDetails?: import('@/types').ExternalPostDetails;
+  externalDetails?: import('@/types/index').ExternalPostDetails;
   externalPinned?: boolean;
   externalRepostedBy?: {id:string;displayName:string;username:string};
-  externalVideo?: import('@/types').ExternalVideo;
+  externalVideo?: import('@/types/index').ExternalVideo;
   mapLocation?: import("@/lib/mapLocation").MapLocation | null;
   languages?: string[];
   recommendationLanguages?: string[];
@@ -564,7 +586,7 @@ export type BlueskyMappedPost = {
   is_bot?: boolean;
   externalReplyToId?: string;
   externalReplyToUsername?: string;
-  externalReplyParent?: import('@/types').PostWithAuthor | null;
+  externalReplyParent?: import('@/types/index').PostWithAuthor | null;
   profileRepostedBy?: string;
   profileRepostedAt?: string;
   // いいねレコード作成(app.bsky.feed.like)に必須のフィールド。
@@ -576,7 +598,7 @@ export type BlueskyMappedPost = {
     displayName: string;
     avatarUrl: string;
     isOfficial: boolean;
-    providerVerification?: import('@/types').User['providerVerification'];
+    providerVerification?: import('@/types/index').User['providerVerification'];
     isPrivate?: boolean;
     bio: string;
     createdAt: string;
@@ -584,7 +606,7 @@ export type BlueskyMappedPost = {
   source: 'bluesky' | 'misskey' | 'x';
   isQuote?: boolean;
   parentId?: string | null;
-  parentPost?: import('@/types').PostWithAuthor | null;
+  parentPost?: import('@/types/index').PostWithAuthor | null;
   blueskyUrl: string;
   blueskyUri: string;
 };
@@ -606,13 +628,13 @@ export type BlueskyPostThread = {
   replies: BlueskyMappedPost[];
 };
 
-export type BlueskySearchResults = {
+ type BlueskySearchResults = {
   posts: BlueskyMappedPost[];
   users: BlueskyProfile[];
 };
 
 // フォロー/フォロワー一覧取得のページ結果
-export type BlueskyFollowListPage = {
+ type BlueskyFollowListPage = {
   users: BlueskyProfile[];
   cursor: string | null;
 };
@@ -765,7 +787,7 @@ async function fetchBlueskySearchEndpoint(
   return lastResponse;
 }
 
-function extractVideo(embed: BlueskyEmbed | undefined): import('@/types').ExternalVideo | undefined {
+function extractVideo(embed: BlueskyEmbed | undefined): import('@/types/index').ExternalVideo | undefined {
   if (!embed) return;
   if (embed.$type === 'app.bsky.embed.recordWithMedia#view') return extractVideo(embed.media);
   if (embed.$type !== 'app.bsky.embed.video#view' || !embed.playlist) return;
@@ -879,12 +901,6 @@ function applyLinkFacets(
   return chunks.join("");
 }
 
-// Legacy shared UI guard: both providers must bypass native UUID mutations.
-export function isBlueskyPost(post: { id?: string; source?: string } | null | undefined): boolean {
-  if (!post) return false;
-  return post.source === 'bluesky' || String(post.id || '').startsWith('bsky:') || isMisskeyId(post.id) || isXId(post.id);
-}
-
 export function getBlueskyPostUrl(
   post: { blueskyUrl?: string; author?: { username?: string }; id?: string } | null | undefined,
 ): string | null {
@@ -902,7 +918,7 @@ export function getBlueskyPostUrl(
   return `https://bsky.app/profile/${handle}/post/${rkey}`;
 }
 
-export function mapBlueskyFeedItemToPost(item: BlueskyFeedItem): BlueskyMappedPost | null {
+ function mapBlueskyFeedItemToPost(item: BlueskyFeedItem): BlueskyMappedPost | null {
   const post = item?.post;
   if (!post?.uri || !post.author?.did) return null;
   if (item.reason) return null;
@@ -1218,6 +1234,7 @@ export async function fetchBlueskyAuthorFeed(options?: {
   filter?: 'posts_no_replies' | 'posts_with_replies' | 'posts_and_author_threads' | 'posts_with_media';
   signal?: AbortSignal;
   includeReposts?: boolean;
+  priority?: 'interactive' | 'supplementary';
 }): Promise<BlueskyAuthorFeedPage> {
   if (options?.actor && isXActor(options.actor)) return xFeed(options);
   if (options?.actor && isMisskeyActor(options.actor)) return misskeyFeed(options);
@@ -1505,14 +1522,6 @@ export function mergePostsByCreatedAt<T extends { id: string; createdAt: string 
   merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   return merged;
 }
-/** Personalized discovery has no global trending like-count threshold. */
-// Public creator/art feeds inspected on 2026-10-08. They include image posts
-// independent of Japanese body text; generated-art declarations are checked
-// again by the recommendation ranker rather than trusting a feed's promise.
-export const BLUESKY_ART_FEEDS=[
- 'at://did:plc:y7crv2yh74s7qhmtx3mvbgv5/app.bsky.feed.generator/art-new',
- 'at://did:plc:odqmsar3ikz5ubokya4sempk/app.bsky.feed.generator/aaabhy3bowhbo',
-] as const;
 export async function fetchBlueskyTopicFeed(options:{topic:TopicId;feed:string;cursor?:string|null;limit?:number;signal?:AbortSignal}):Promise<BlueskyAuthorFeedPage> {
  const params=new URLSearchParams({feed:options.feed,limit:String(Math.min(30,options.limit??20))});
  if(options.cursor)params.set('cursor',options.cursor);
@@ -1522,7 +1531,7 @@ export async function fetchBlueskyTopicFeed(options:{topic:TopicId;feed:string;c
  return {posts:(data.feed??[]).map(mapBlueskyFeedItemToPost).filter((post):post is BlueskyMappedPost=>!!post).map(post=>({...post,recommendationTopics:[options.topic],recommendationSources:[options.feed],recommendationLanguages:options.topic==='digital-illustration'?['ja']:topicFeedLanguages.get(options.feed)??[]})),cursor:data.cursor??null};
 }
 const TOPIC_FEED_QUERIES:Record<TopicId,string>={economy:'stocks',politics:'politics',sports:'sports',business:'finance',science:'science',technology:'tech',ai:'AI',art:'アート','digital-illustration':'萌え',film:'movies',games:'gaming',crypto:'crypto',travel:'travel',anime:'anime',food:'food',career:'career',pets:'pets',music:'music',design:'design',fashion:'fashion',memes:'memes',fitness:'fitness'};
-export const BLUESKY_DIGITAL_ILLUSTRATION_FEEDS=[
+ const BLUESKY_DIGITAL_ILLUSTRATION_FEEDS=[
  // Original works, Japanese popular artwork, and recent creator artwork.
  // No single game/franchise supplies the entire cold-start candidate pool.
  'at://did:plc:pbznmgl4g4srad5kabmmfkmi/app.bsky.feed.generator/aaaewbdiflbom',
@@ -1663,4 +1672,61 @@ export async function fetchBlueskyPostActivity(postId:string,tab:'quotes'|'repos
  const users=(tab==='likes'?(data.likes??[]).map((like:{actor:BlueskyActorProfile})=>like.actor):data.repostedBy??[]).map(mapBlueskyActorProfile).filter((user:BlueskyProfile|null):user is BlueskyProfile=>!!user);
  const posts=(data.posts??[]).map((post:BlueskyFeedItem['post'])=>mapBlueskyFeedItemToPost({post})).filter((post:BlueskyMappedPost|null):post is BlueskyMappedPost=>!!post);
  return {users,posts,cursor:data.cursor&&data.cursor!==cursor?data.cursor:null};
+}
+
+type PostView=Parameters<typeof mapBlueskyFeedItemToPost>[0]['post'];
+type BookmarkView={subject:{uri:string;cid:string};createdAt?:string;item:PostView};
+ type BlueskyBookmarkOwner={userId:string;did:string};
+function assertOwner(owner:BlueskyBookmarkOwner){
+ if(localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==owner.userId||getStoredBlueskySession()?.did!==owner.did)throw new Error('Blueskyの連携アカウントが切り替わりました');
+}
+async function readPage(owner:BlueskyBookmarkOwner,cursor?:string,signal?:AbortSignal){
+ assertOwner(owner);signal?.throwIfAborted();
+ const params=new URLSearchParams({limit:'100',...(cursor?{cursor}:{})});
+ const response=await authorizedBlueskyAppViewFetch(`app.bsky.bookmark.getBookmarks?${params}`,{signal});
+ assertOwner(owner);
+ if(!response.ok)throw new Error(`Blueskyのブックマークを取得できませんでした (${response.status})`);
+ const data=await response.json() as {bookmarks:BookmarkView[];cursor?:string};
+ assertOwner(owner);signal?.throwIfAborted();
+ if(!Array.isArray(data.bookmarks))throw new Error('Blueskyからの応答を確認できませんでした');
+ return data;
+}
+export async function getBlueskyBookmarkPage(owner:BlueskyBookmarkOwner,cursor?:string,signal?:AbortSignal){
+ const data=await readPage(owner,cursor,signal);
+ const entries=data.bookmarks.flatMap(bookmark=>{
+  const item=bookmark.item;
+  // Blocked and deleted posts are valid union members, but cannot be rendered.
+  if(!item?.author?.did||!item.uri||item.uri!==bookmark.subject?.uri)return [];
+  const post=mapBlueskyFeedItemToPost({post:item});
+  return post?[{post:{...post,bookmarkedByMe:true,bookmarkOwnerDid:owner.did} as PostWithAuthor,savedAt:bookmark.createdAt&&Number.isFinite(Date.parse(bookmark.createdAt))?bookmark.createdAt:'1970-01-01T00:00:00.000Z',bookmarkId:post.id}]:[];
+ });
+ return {entries,cursor:data.cursor&&data.cursor!==cursor?data.cursor:undefined};
+}
+export async function getBlueskyBookmarkIds(owner:BlueskyBookmarkOwner,signal?:AbortSignal){
+ const ids=new Set<string>(),visited=new Set<string>();let cursor:string|undefined;
+ do{
+  const page=await readPage(owner,cursor,signal);
+  page.bookmarks.forEach(bookmark=>{if(bookmark.subject?.uri)ids.add(`bsky:${bookmark.subject.uri}`);});
+  cursor=page.cursor;
+  if(cursor&&visited.has(cursor))throw new Error('Blueskyのブックマークの続きが取得できませんでした');
+  if(cursor)visited.add(cursor);
+ }while(cursor);
+ return [...ids];
+}
+export async function setBlueskyBookmark(target:Pick<PostWithAuthor,'id'>&Partial<PostWithAuthor>,saved:boolean,owner:BlueskyBookmarkOwner){
+ assertOwner(owner);
+ const uri=getBlueskyUriFromPostId(target.id);
+ if(!uri||!/^at:\/\/did:[^/\s]+\/app\.bsky\.feed\.post\/[^/?#\s]+$/.test(uri))throw new Error('Blueskyの投稿を確認できませんでした');
+ let cid=target.cid;
+ if(saved&&!cid){
+  const response=await authorizedBlueskyAppViewFetch(`app.bsky.feed.getPosts?${new URLSearchParams({uris:uri})}`);
+  assertOwner(owner);
+  if(!response.ok)throw new Error('Blueskyの投稿を取得できませんでした');
+  const data=await response.json() as {posts?:{uri:string;cid:string}[]};cid=data.posts?.find(post=>post.uri===uri)?.cid;
+ }
+ if(saved&&!cid)throw new Error('投稿を読み込んでからブックマークしてください');
+ assertOwner(owner);
+ const response=await authorizedBlueskyAppViewFetch(`app.bsky.bookmark.${saved?'createBookmark':'deleteBookmark'}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uri,...(saved?{cid}:{})})});
+ assertOwner(owner);
+ if(!response.ok)throw new Error(`Blueskyのブックマークを更新できませんでした (${response.status})`);
 }

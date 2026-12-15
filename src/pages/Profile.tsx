@@ -1,45 +1,36 @@
-import { isPagePullBlocked } from '@/lib/pagePullGesture';
-import { PostSourceLabelVisibility, PostLinkPreview, PostImages } from "@/components/feed/QuotedPost";
-import { PostVideoPlayer } from "@/components/video/PostVideoPlayer";
-import { displayUsername, splitMentionText, mentionProfileHandle, hasStickers, formatRelative, getYouTubeId } from "@/lib/utils";
-import { canShowPostLinkPreview, hasAttachedPostVideo, uniqueProfileMediaPosts, collectProfilePages, selectProfilePosts, externalProfileReplyThread, profilePostIdentity, spaceLinkIn, buildProfileReplyThreads } from "@/lib/utils";
-import { PrivateMediaImage, ProfileMediaPreview, PostTabMenu, type PostTabFilter, type PostTabSort, ProfileVirtualizedListItem } from "@/components/ui/avatar";
-import { ProviderVerificationBadge, twitterAvatarUrl, PrivateAccountBadge, Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { PostPoll, PostCardSkeleton } from "@/components/feed/PostPoll";
-import { SuspensionNotice } from "@/components/layout/AppLayout";
+import { SuspensionNotice } from "@/components/AppLayout";
+import { Avatar,AvatarFallback,AvatarImage,PostTabMenu,PrivateAccountBadge,PrivateMediaImage,ProfileMediaPreview,ProfileVirtualizedListItem,ProviderVerificationBadge,twitterAvatarUrl,type PostTabFilter,type PostTabSort } from "@/components/avatar";
+import { PostCardSkeleton,PostPoll } from "@/components/PostPoll";
+import { PostVideoPlayer } from "@/components/PostVideoPlayer";
+import { PostImages,PostLinkPreview,PostSourceLabelVisibility } from "@/components/QuotedPost";
+import { isPagePullBlocked } from "@/hooks/useViewportWidth";
+import { buildProfileReplyThreads,canShowPostLinkPreview,collectProfilePages,displayUsername,externalProfileReplyThread,formatRelative,getYouTubeId,hasAttachedPostVideo,hasStickers,mentionProfileHandle,profilePostIdentity,selectProfilePosts,spaceLinkIn,splitMentionText,uniqueProfileMediaPosts } from "@/lib/utils";
 
-import { type User } from "@/types/index";
-import { ExternalLikeButton, BookmarkButton, RepostButton } from "@/components/feed/RepostButton";
-import { useFollowStats, useProfile, useUserLikesInfinite, useUserMediaInfinite, useUserReactionsInfinite } from "@/hooks/useFeed";
-import { accountReviewsKey, accountAboutKey, countryName, getAccountAbout } from "@/api/users";
-import { AccountReviewsTab } from "@/components/lists/ListDialogs";
-import { useProfileHighlights } from "@/hooks/useTopics";
-import { openMediaViewer } from "@/lib/mediaThumbnail";
-import { getPostById, getProfilePosts, getProfilePopularityPosts } from "@/api/posts";
-import { getProfilePin, profilePinKey } from "@/api/external-posts";
-import { renderStickerText } from "@/components/feed/QuotedPost";
-import { SpacePostCard } from "@/components/spaces/SpaceProvider";
-import { ReplyShare } from "@/components/post/CommentList";
+import { getProfilePin,profilePinKey,replyToPost } from "@/api/external-posts";
+import { getPostById,getProfilePopularityPosts,getProfilePosts } from "@/api/posts";
+import { accountAboutKey,accountReviewsKey,countryName,getAccountAbout } from "@/api/users";
+import { DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger,Skeleton,Tabs,TabsList,TabsTrigger } from "@/components/button";
+import { ReplyShare,RepostedReplyCard } from "@/components/CommentList";
+import { LikeButton } from "@/components/LikeButton";
+import { AccountReviewsTab } from "@/components/ListDialogs";
+import { PostCard,SpotifyEmbed,YouTubeEmbed } from "@/components/PostCard";
+import { ProfileHeader } from "@/components/ProfileHeader";
+import { renderStickerText } from "@/components/QuotedPost";
+import { BookmarkButton,Commentlikebutton,ExternalLikeButton,RepostButton } from "@/components/RepostButton";
+import { SpacePostCard } from "@/components/SpaceProvider";
 import { useAuth } from "@/hooks/useAuth";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/button";
-import { Link, useParams, useNavigate } from "react-router-dom";
-import { createPortal } from "react-dom";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
-import { useInView } from "react-intersection-observer";
-import { ChevronDown, Loader2, MoreHorizontal, ChartBarBig, Image as ImageIcon, X, MessageCircle, Plus, Upload, Link as LinkIcon, Send, AtSign, CalendarDays, Globe2, MapPin } from "lucide-react";
-import { ProfileHeader } from "@/components/profile/ProfileHeader";
-import { PostCard } from "@/components/feed/PostCard";
-import { RepostedReplyCard } from "@/components/post/CommentList";
-import { replyToPost } from "@/api/external-posts";
-import { Skeleton, Tabs, TabsList, TabsTrigger } from "@/components/ui/button";
-import { LikeButton } from "@/components/post/LikeButton";
-import { Commentlikebutton } from "@/components/feed/RepostButton";
-import { YouTubeEmbed, SpotifyEmbed } from "@/components/feed/PostCard";
-import { getCurrentUserId } from "@/lib/currentUser";
-import { supabase, sendLimeDrop } from "@/lib/supabase";
-import { fetchBlueskyAuthorFeed, fetchBlueskyProfile } from "@/lib/bluesky";
-import { useQuery, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useFollowStats,useProfile,useProfileHighlights,useUserLikesInfinite,useUserMediaInfinite,useUserReactionsInfinite } from "@/hooks/useFeed";
+import { fetchBlueskyAuthorFeed,fetchBlueskyProfile } from "@/lib/bluesky";
+import { openMediaViewer } from "@/lib/mediaThumbnail";
+import { getCurrentUserId,sendLimeDrop,supabase } from "@/lib/supabase";
+import { type User } from "@/types/index";
+import { useInfiniteQuery,useQuery,useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
+import { AtSign,CalendarDays,ChartBarBig,ChevronDown,Globe2,Image as ImageIcon,Link as LinkIcon,Loader2,MapPin,MessageCircle,MoreHorizontal,Plus,Send,Upload,X } from "lucide-react";
+import { memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type MouseEvent as ReactMouseEvent } from "react";
+import { createPortal } from "react-dom";
+import { useInView } from "react-intersection-observer";
+import { Link,useNavigate,useParams } from "react-router-dom";
 
 // Profile
 type ProfileTabValue = 'posts' | 'likes' | 'media' | 'reactions' | 'highlights' | 'reviews';
@@ -150,7 +141,7 @@ interface ProfileThreadImageSelection {
 type ProfileThreadImageTarget = Omit<ProfileThreadImageSelection, 'url'>;
 
 interface ProfileReplyThreadComment {
-  externalPost?: import('@/types').PostWithAuthor;
+  externalPost?: import('@/types/index').PostWithAuthor;
 
   parentCommentId?: string | null;
   replyToUsername?: string;
@@ -2214,7 +2205,7 @@ const ProfileThreadActionRow = memo(function ProfileThreadActionRow({
   isBluesky?: boolean;
   blueskyUrl?: string | null;
   repostTarget?: any;
-  externalPost?: import('@/types').PostWithAuthor;
+  externalPost?: import('@/types/index').PostWithAuthor;
 }) {
   const { user } = useAuth();
   const inlineActionClass = 'inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[13px] transition-colors hover:text-accent h-full sm:px-2.5 sm:text-sm';
@@ -2482,21 +2473,6 @@ const ProfileReplyThreadCard = memo(function ProfileReplyThreadCard({
   );
 });
 
-// このページ用のグローバルCSS。以前は Profile() のJSX内でテンプレート
-// リテラルとして毎レンダー生成していたが、内容は不変なのでモジュール
-// スコープの定数に固定し、スクロールやタブ切替のたびに文字列を
-// 再生成するコストをなくす（見た目・内容は完全に同一）。
-// ==== 無限スクロールのメモリ対策（仮想化） ====
-// 今までは items.map() で描画したカードが一度マウントされると
-// スクロールでどれだけ離れても DOM・画像・埋め込みが残り続け、
-// 下にスクロールするほどメモリを消費し続ける原因になっていた。
-// ここでは既存依存の react-intersection-observer だけを使い、
-// 画面から十分離れたカードの重い中身（画像・埋め込み・リアクション
-// UIなど）だけをアンマウントし、直前に測定した高さのプレースホルダー
-// に差し替える。見た目・レイアウト・スクロール位置は一切変わらず、
-// 再度画面に近づけば自動的に元の内容がそのまま復元される。
-const PROFILE_VIRTUALIZATION_ROOT_MARGIN = '1600px 0px 1600px 0px';
-
 // メディアタブは3列のCSS Gridなので、アイテム側に余計なラッパーを
 // 挟むとグリッドの列構成が崩れてしまう（＝見た目が変わってしまう）。
 // そのためグリッドセルの div 自体は常にマウントしたまま維持し、
@@ -2505,9 +2481,9 @@ const PROFILE_VIRTUALIZATION_ROOT_MARGIN = '1600px 0px 1600px 0px';
 // 一切影響を与えずに画像のデコード済みメモリだけを解放する。
 const PROFILE_PAGE_STYLES = `
           @media (max-width: 639px) {
-            [data-lime-profile-page] { background: hsl(var(--background)); box-shadow: -16px 0 hsl(var(--background)), 16px 0 hsl(var(--background)); }
+            [data-lime-profile-page] { background: var(--background); box-shadow: -16px 0 var(--background), 16px 0 var(--background); }
             [data-lime-profile-tabs-header] { width: calc(100% + 32px); margin-left: -16px; }
-            [data-lime-profile-tabs-header] { margin-top: 0 !important; background: hsl(var(--background)); height: 44px !important; top: calc(56px + var(--lime-profile-system-top, env(safe-area-inset-top))) !important; }
+            [data-lime-profile-tabs-header] { margin-top: 0 !important; background: var(--background); height: 44px !important; top: calc(56px + var(--lime-profile-system-top, env(safe-area-inset-top))) !important; }
             [data-lime-profile-page] .profile-header-cover-avatar-gap { height: calc(150px + var(--lime-profile-system-top, env(safe-area-inset-top)) + var(--lime-profile-pull, 0px)); transition: height 280ms cubic-bezier(.22,.61,.36,1); }
             [data-lime-profile-tabs-backdrop] { display: none; }
             [data-lime-profile-header] { left: auto; width: calc(100% + 32px); margin-left: -16px; transform: none; }
@@ -2515,7 +2491,7 @@ const PROFILE_PAGE_STYLES = `
             [data-lime-profile-mobile-tabs] .profile-tabs-underline { bottom: 0; height: 3px; }
             [data-lime-profile-tabs-divider] { bottom: 0; }
             [data-lime-profile-page] .profile-header-cover-avatar-gap img { filter: var(--lime-profile-cover-filter, none); transform: var(--lime-profile-cover-transform, none); transition: filter 280ms ease-out, transform 280ms ease-out; }
-            [data-lime-profile-page] [data-lime-profile-avatar] { border-color: hsl(var(--background)); transform: var(--lime-profile-avatar-transform, none); transform-origin: center center; transition: transform 280ms ease-out; }
+            [data-lime-profile-page] [data-lime-profile-avatar] { border-color: var(--background); transform: var(--lime-profile-avatar-transform, none); transform-origin: center center; transition: transform 280ms ease-out; }
             [data-lime-profile-dragging] [data-lime-profile-avatar], [data-lime-profile-dragging] .profile-header-cover-avatar-gap img { transition: none; }
             [data-lime-profile-dragging] .profile-header-cover-avatar-gap { transition: none; }
             [data-lime-profile-pull-indicator] { position: absolute; top: calc(68px + var(--lime-profile-system-top, env(safe-area-inset-top))); transform: translate(-50%, calc(var(--lime-profile-pull, 0px) / 2)) !important; }
@@ -3567,6 +3543,4 @@ function AccountAboutPage() {
   );
 }
 
-export { Profile as default };
-export { ProfileReplyThreadCard };
-export { AccountAboutPage };
+export { AccountAboutPage,Profile as default };

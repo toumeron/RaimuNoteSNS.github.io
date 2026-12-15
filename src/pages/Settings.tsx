@@ -1,57 +1,81 @@
+import { syncBlueskyBookmarks } from "@/api/users";
+import { Avatar,AVATAR_DECORATIONS,AvatarFallback,AvatarImage,parseAvatarDecoration,setAvatarDecorationSnapshot,useAvatarDecoration } from "@/components/avatar";
+import { ACCENT_COLORS,Button,Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,Input,Label,setAccentColor,setSnowEffect,SETTINGS_DESCRIPTIONS,SETTINGS_GROUPS,SETTINGS_SECTIONS,settingsGroupForSection,Switch,Textarea,useAccentColor,useSnowEffect } from '@/components/button';
+import { useDesktopLayout } from "@/components/DesktopLayoutContext";
+import { CompanionSettings } from "@/components/PageCompanion";
+import { AccountPrivacySettings,NotificationSettings } from "@/components/ProfileEditor";
+import { useAuth,useBlueskySession,useLimeProStatus } from '@/hooks/useAuth';
+import { useUpdateProfile } from "@/hooks/useFeed";
+import { checkExportAbort,createAccountExport } from '@/lib/accountExport';
+import { getStoredBlueskySession,loginToBluesky,logoutFromBluesky } from '@/lib/bluesky';
+import { importedFollowCount,importPublicFollows,removeImportedFollows,setExternalAccountOwner,setSharedDisplay,useSharedDisplay } from "@/lib/externalAccounts";
+import { uploadProfileMedia } from "@/lib/mediaThumbnail";
+import { ACTIVE_ACCOUNT_KEY } from '@/lib/savedAccounts';
+import { getPrivateBotPrompt,supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import type { AvatarDecoration } from "@/types/index";
-import { useSharedDisplay, setSharedDisplay } from "@/lib/externalAccounts";
-import { ACCENT_COLORS, useAccentColor, setAccentColor, useSnowEffect, setSnowEffect } from "@/components/ui/button";
-import { AccountPrivacySettings } from "@/components/profile/ProfileEditor";
-import { NotificationSettings } from "@/components/profile/ProfileEditor";
-import { importedFollowCount, removeImportedFollows, importPublicFollows, setExternalAccountOwner } from '@/lib/externalAccounts';
-import { AVATAR_DECORATIONS, useAvatarDecoration, setAvatarDecorationSnapshot, parseAvatarDecoration } from "@/components/ui/avatar";
-import { uploadProfileMedia } from "@/lib/mediaThumbnail";
-import { getPrivateBotPrompt } from "@/lib/supabase";
-import {createAccountExport,checkExportAbort} from '@/lib/accountExport';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/button";
-import {useQuery, useQueryClient} from '@tanstack/react-query';
-import { CompanionSettings } from "@/components/ai/PageCompanion";
-import { useEffect, useRef, useState, useId, type ChangeEvent } from 'react';
+import { User } from '@/types/index';
+import { useQuery,useQueryClient } from '@tanstack/react-query';
 import {
-  Download,
-  ImagePlus,
-  Check,
-  Loader2,
-  LogOut,
-  Moon,
-  Sun,
-  Monitor,
-  Sparkles,
-  Bot,
-  MessageSquareText,
-  Smile,
-  Trash2,
-  Upload,
-  Crown,
-  CreditCard,
-  X,
-  Plus,
-  Search,
-  ChevronRight,
-  ArrowLeft,
+ArrowLeft,
+Bot,
+Check,
+ChevronRight,
+CreditCard,
+Crown,
+Download,
+ImagePlus,
+Loader2,
+LogOut,
+MessageSquareText,
+Monitor,
+Moon,
+Search,
+Smile,
+Sparkles,
+Sun,
+Trash2,
+Upload
 } from 'lucide-react';
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Button } from '@/components/ui/button';
-import { Input } from "@/components/ui/button";
-import { Label } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/button";
-import { useDesktopLayout } from "@/components/layout/DesktopLayoutContext";
-import { SETTINGS_DESCRIPTIONS, SETTINGS_GROUPS, SETTINGS_SECTIONS, settingsGroupForSection } from "@/components/ui/button";
-
-import { useAuth } from '@/hooks/useAuth';
-import { useUpdateProfile } from "@/hooks/useFeed";
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
 import { useTheme } from 'next-themes';
-import { Switch } from "@/components/ui/button";
-import { User } from '@/types';
-import { supabase } from '@/lib/supabase';
+import { useEffect,useId,useRef,useState,type ChangeEvent,type FormEvent } from 'react';
+import { useNavigate,useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
+
+function BlueskyConnection({userId}:{userId:string}){
+ const session=useBlueskySession(),client=useQueryClient(),id=useId();
+ const [handle,setHandle]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const pending=useRef<AbortController|null>(null);
+ useEffect(()=>()=>{pending.current?.abort();},[userId]);
+ const refreshBookmarks=async()=>{
+  await client.invalidateQueries({queryKey:['bookmarks']});
+ };
+ const connect=async(event:FormEvent)=>{
+  event.preventDefault();if(busy)return;
+  const controller=new AbortController();pending.current=controller;setBusy(true);setError('');
+  try{
+   await loginToBluesky(handle,password,{owner:userId,signal:controller.signal});
+   setPassword('');const linked=getStoredBlueskySession();if(linked)await syncBlueskyBookmarks(userId,linked.did);await refreshBookmarks();toast.success('Blueskyと連携しました');
+  }catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'Blueskyにログインできませんでした');}
+  finally{if(!controller.signal.aborted)setBusy(false);if(pending.current===controller)pending.current=null;}
+ };
+ const disconnect=async()=>{
+  if(busy)return;
+  if(localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==userId){setError('アカウントが切り替わりました。もう一度お試しください');return;}
+  setBusy(true);setError('');
+  try{await logoutFromBluesky();await refreshBookmarks();toast.success('Blueskyの連携を解除しました');}catch{setError('連携を解除できませんでした');}finally{setBusy(false);}
+ };
+ return <div className="mt-6 rounded-2xl border border-border/60 p-4">
+  <h3 className="font-bold">Blueskyにログイン</h3>
+  {session?<div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-3"><span className="min-w-0 break-all text-sm">@{session.handle}</span><Button type="button" variant="outline" className="rounded-full" disabled={busy} onClick={()=>void disconnect()}>{busy?'解除中…':'連携を解除'}</Button></div>:<form className="mt-3 space-y-3" onSubmit={connect}>
+   <div className="space-y-1"><Label htmlFor={`${id}-handle`}>メールアドレス</Label><Input id={`${id}-handle`} value={handle} onChange={event=>setHandle(event.target.value)} placeholder="example.bsky.social" autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={busy}/></div>
+   <div className="space-y-1"><Label htmlFor={`${id}-password`}>パスワード</Label><Input id={`${id}-password`} type="password" value={password} onChange={event=>setPassword(event.target.value)} autoComplete="off" required disabled={busy}/></div>
+   <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-primary">Blueskyでアプリパスワードを作成</a>
+   <div><Button type="submit" className="rounded-full" disabled={busy||!handle.trim()||!password.trim()}>{busy?'ログイン中…':'ログインして連携'}</Button></div>
+  </form>}
+  {error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+ </div>;
+}
 
 
 
@@ -66,6 +90,7 @@ interface CustomEmoji {
 
 export default function Settings() {
   const queryClient=useQueryClient();
+  const blueskyPro=useLimeProStatus();
   const [exportOpen,setExportOpen]=useState(false);
   const [exportPassword,setExportPassword]=useState('');
   const [exportStatus,setExportStatus]=useState('');
@@ -121,7 +146,7 @@ export default function Settings() {
   const [timelineBackgroundUrl, setTimelineBackgroundUrl] = useState(
     (user as any)?.timelineBackgroundUrl ??
       (user as any)?.timeline_background_url ??
-      localStorage.getItem('lime_timeline_background_url') ??
+      (user?.id ? localStorage.getItem(`lime_background:${user.id}`) : null) ??
       ''
   );
   const [timelineBackgroundPublicId, setTimelineBackgroundPublicId] = useState(
@@ -243,7 +268,7 @@ export default function Settings() {
       const fallbackUrl =
         (user as any)?.timelineBackgroundUrl ??
         (user as any)?.timeline_background_url ??
-        localStorage.getItem('lime_timeline_background_url') ??
+        (user?.id ? localStorage.getItem(`lime_background:${user.id}`) : null) ??
         '';
       const fallbackPublicId =
         (user as any)?.timelineBackgroundPublicId ??
@@ -263,7 +288,7 @@ export default function Settings() {
     if (!user) return;
 
 
-    const localTimelineBackgroundUrl = localStorage.getItem('lime_timeline_background_url') ?? '';
+    const localTimelineBackgroundUrl = (user?.id ? localStorage.getItem(`lime_background:${user.id}`) : null) ?? '';
     const userTimelineBackgroundUrl =
       (user as any)?.timelineBackgroundUrl ?? (user as any)?.timeline_background_url ?? '';
     const userTimelineBackgroundPublicId =
@@ -296,13 +321,13 @@ export default function Settings() {
 
     window.dispatchEvent(
       new CustomEvent('timeline-background-changed', {
-        detail: { url },
+        detail: { url, owner: user.id },
       })
     );
 
     if ('BroadcastChannel' in window) {
       const channel = new BroadcastChannel('timeline-background');
-      channel.postMessage({ url });
+      channel.postMessage({ url, owner: user.id });
       channel.close();
     }
   };
@@ -541,6 +566,7 @@ export default function Settings() {
       toast.error(nextStatus ? 'LimeProの有効化に失敗しました' : 'LimeProの解約に失敗しました');
     } finally {
       setIsLimeProPurchasing(false);
+      void queryClient.invalidateQueries({queryKey:['limepro-status',user.id]});
     }
   };
 
@@ -631,7 +657,7 @@ export default function Settings() {
           <h2 className="font-display text-base font-bold">その他のSNS連携</h2>
         </div>
 
-        {selectedSection?.id==='external'&&<ExternalFollowImport userId={user.id}/>}
+        {selectedSection?.id==='external'&&<><ExternalFollowImport userId={user.id}/>{blueskyPro.data===true&&!blueskyPro.isError&&<BlueskyConnection userId={user.id}/>}</>}
       </div>
 
       </section>
@@ -1085,7 +1111,7 @@ export default function Settings() {
 }
 
 
-export function ExternalFollowImport({userId,disabled=false,onBusyChange}:{userId:string;disabled?:boolean;onBusyChange?:(busy:boolean)=>void}){
+ function ExternalFollowImport({userId,disabled=false,onBusyChange}:{userId:string;disabled?:boolean;onBusyChange?:(busy:boolean)=>void}){
  const id=useId(),client=useQueryClient();
  const [twitter,setTwitter]=useState(''),[bluesky,setBluesky]=useState(''),[busy,setBusy]=useState(false);
  const [removing,setRemoving]=useState(false);
@@ -1123,20 +1149,19 @@ export function ExternalFollowImport({userId,disabled=false,onBusyChange}:{userI
   catch{/* Keep the action available without displaying errors on this page. */}
   finally{if(running.current===controller){running.current=null;setRemoving(false);setProgress('');onBusyChange?.(false);void client.invalidateQueries({queryKey:['external-follow-import-count',userId]});void client.invalidateQueries({queryKey:['feed']});void client.invalidateQueries({queryKey:['follow-stats']});void client.invalidateQueries({queryKey:['following']});}}
  };
- return <form onSubmit={start} data-lime-follow-import className="mt-5 space-y-3">
+ return <form onSubmit={start} data-lime-follow-import className="mt-5 space-y-3 overflow-hidden rounded-2xl border border-border/60 p-4">
   <div className="grid gap-3 sm:grid-cols-2">
    <div className="min-w-0 space-y-1"><Label htmlFor={id+'-twitter'}>TwitterのID</Label><Input id={id+'-twitter'} value={twitter} onChange={event=>setTwitter(event.target.value)} placeholder="@nakkar7" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy||removing||disabled}/></div>
    <div className="min-w-0 space-y-1"><Label htmlFor={id+'-bluesky'}>BlueskyのID</Label><Input id={id+'-bluesky'} value={bluesky} onChange={event=>setBluesky(event.target.value)} placeholder="@nakkar7.bsky.social" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy||removing||disabled}/></div>
   </div>
-  <div data-lime-follow-import-divider className="-mx-5 !mt-5 border-t border-border/60"/>
-  <div className="flex flex-wrap items-center gap-2"><Button type="submit" className="rounded-full" disabled={busy||removing||disabled||!twitter.trim()&&!bluesky.trim()}>{busy?'引き継ぎ中…':'フォロー中のアカウントを引き継ぐ！'}</Button>{!!count.data&&<Button type="button" variant="outline" aria-label="引き継いだフォローを削除" className="rounded-full text-destructive" disabled={busy||removing||disabled} onClick={()=>void remove()}>{removing?'削除中…':'削除'}</Button>}{(busy||removing)&&<button type="button" className="text-sm text-muted-foreground" onClick={()=>running.current?.abort()}>中止</button>}</div>
+  <div className="flex flex-wrap items-center gap-2"><Button type="submit" className="h-auto min-h-10 max-w-full whitespace-normal rounded-full text-center leading-snug" disabled={busy||removing||disabled||!twitter.trim()&&!bluesky.trim()}>{busy?'引き継ぎ中…':'フォロー中のアカウントを引き継ぐ！'}</Button>{!!count.data&&<Button type="button" variant="outline" aria-label="引き継いだフォローを削除" className="rounded-full text-destructive" disabled={busy||removing||disabled} onClick={()=>void remove()}>{removing?'削除中…':'削除'}</Button>}{(busy||removing)&&<button type="button" className="text-sm text-muted-foreground" onClick={()=>running.current?.abort()}>中止</button>}</div>
   {progress&&<p role="status" className="text-sm text-muted-foreground">{progress}</p>}
   {results.map(result=><p key={result.provider} role="status" className="text-sm text-muted-foreground">{result.provider}：{result.message}</p>)}
  </form>;
 }
 
 
-export function AvatarDecorationSettings({user,onSave}: {user: Pick<User,'id'|'avatarUrl'|'displayName'>; onSave: (value: AvatarDecoration | null) => Promise<unknown>}) {
+ function AvatarDecorationSettings({user,onSave}: {user: Pick<User,'id'|'avatarUrl'|'displayName'>; onSave: (value: AvatarDecoration | null) => Promise<unknown>}) {
   const saved = useAvatarDecoration(user.id, user.avatarUrl || '');
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<AvatarDecoration | null>(null);

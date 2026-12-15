@@ -1,8 +1,6 @@
-import {DurableObject} from 'cloudflare:workers';
-import {createClient} from '@supabase/supabase-js';
-import {startExternalNotificationListener} from '../external-notification-listener.mjs';
-import {connectStream} from "../external-notification-listener.mjs";
-import {cloudflareSocketClass} from "../external-notification-listener.mjs";
+import { createClient } from '@supabase/supabase-js';
+import { DurableObject } from 'cloudflare:workers';
+import { cloudflareSocketClass,connectStream,startExternalNotificationListener } from '../external-notification-listener.mjs';
 export class ExternalNotificationListener extends DurableObject {
  constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;this.started=null;this.stopListener=null;}
  async fetch(request){
@@ -20,7 +18,7 @@ export class ExternalNotificationListener extends DurableObject {
   return Response.json({running:true,started_at:this.started});
  }
 }
-export async function authenticated(request,expected){
+ async function authenticated(request,expected){
  const actual=request.headers.get('x-worker-secret');if(!actual||!expected)return false;
  const bytes=new TextEncoder();const hashes=await Promise.all([actual,expected].map(value=>crypto.subtle.digest('SHA-256',bytes.encode(value))));
  const a=new Uint8Array(hashes[0]),b=new Uint8Array(hashes[1]);let difference=0;for(let i=0;i<a.length;i++)difference|=a[i]^b[i];return difference===0;

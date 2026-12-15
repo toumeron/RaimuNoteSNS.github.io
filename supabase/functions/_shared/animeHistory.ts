@@ -1,6 +1,6 @@
 /** Shared validation and Annict catalog logic. No credentials or browser state live here. */
 export const ANIME_SOURCES = {manual:'手動で追加',post:'ポストから追加',primevideo:'Prime Video',danime:'dアニメストア',niconico:'ニコニコ動画',abema:'ABEMA'} as const;
-export type AnimeSource = keyof typeof ANIME_SOURCES;
+ type AnimeSource = keyof typeof ANIME_SOURCES;
 export type AnimeWork = {id:number;title:string;aliases:string[];image:string;copyright:string;season:string;episodesCount:number;imageFallbacks?:string[];imageCredits?:{name:string;url:string}[]};
 export type AnimeEpisode = {id:number;workId:number;number:string;title:string};
 export type AnimeHistoryEntry = {id:string;work:AnimeWork;episode:AnimeEpisode|null;episodeText:string;watchedAt:string|null;addedAt:string;source:AnimeSource;sourceUrl:string;postId?:string};
@@ -20,7 +20,7 @@ export function animeArtworkUrl(value:unknown):string {
  if(hostname==='cdn.myanimelist.net'&&pathname.startsWith('/images/anime/'))return safe;
  return '';
 }
-export function animeService(url:string):AnimeImportItem['source']|null {
+ function animeService(url:string):AnimeImportItem['source']|null {
  let u:URL;try{u=new URL(url);}catch{return null;}
  if(u.protocol!=='https:'||u.username||u.password)return null;
  const host=u.hostname;
@@ -65,7 +65,7 @@ export function animeTitleQueries(content:string):string[] {
  }
  return [...new Set(result.map(s=>s.replace(/^アニメ[「『]?/,'').trim()).filter(s=>s.length>=2))].slice(0,4);
 }
-export function mentionedAnime(content:string,works:AnimeWork[]):AnimeWork[] {
+ function mentionedAnime(content:string,works:AnimeWork[]):AnimeWork[] {
  const text=content.normalize('NFKC').toLocaleLowerCase('ja');
  const hits:{work:AnimeWork;start:number;end:number}[]=[];
  for(const work of works){
@@ -96,7 +96,7 @@ function importTitleSignature(title:string):string {
   .replace(/(?:第\s*)?(\d+)\s*期|(?:シーズン|season)\s*(\d+)|(\d+)(?:st|nd|rd|th)\s*season/giu,(_,a,b,c)=>Number(a??b??c)===1?'':`第${Number(a??b??c)}期`)
   .replace(/\s+/g,'').trim();
 }
-export function matchImportedAnimeWork(title:string,works:AnimeWork[]):AnimeWork|null {
+ function matchImportedAnimeWork(title:string,works:AnimeWork[]):AnimeWork|null {
  const wanted=importTitleSignature(title);if(!wanted)return null;
  const folded=normalizeAnimeTitle(wanted);
  const ranked=[...new Map(works.map(work=>[work.id,work])).values()].map(work=>{
@@ -106,14 +106,10 @@ export function matchImportedAnimeWork(title:string,works:AnimeWork[]):AnimeWork
  }).filter(row=>row.score>0).sort((a,b)=>b.score-a.score);
  return ranked.length&&ranked[0].score>(ranked[1]?.score??0)?ranked[0].work:null;
 }
-export function animeImportSearchQueries(item:Pick<AnimeImportItem,'title'>):string[] {
+ function animeImportSearchQueries(item:Pick<AnimeImportItem,'title'>):string[] {
  const title=importWorkTitle(item),season=title.replace(/\s*(?:(?:第\s*)?[0-9０-９]+\s*期|(?:シーズン|season)\s*[0-9０-９]+|[0-9０-９]+(?:st|nd|rd|th)\s*season)\s*$/iu,'').trim();
  const fragments=title.split(/[\p{P}\p{S}]/u).map(s=>s.trim()).filter(s=>s.length>=3).sort((a,b)=>b.length-a.length);
  return [...new Set([title,title.replace(/[!！?？。．.]+$/u,'').trim(),season,...fragments])].filter(s=>s.length>=2).slice(0,4);
-}
-export function exactAnimeWork(title:string,works:AnimeWork[]):AnimeWork|null {
- const wanted=normalizeAnimeTitle(title);const exact=works.filter(work=>work.aliases.filter(s=>!s.startsWith('#')).some(alias=>normalizeAnimeTitle(alias)===wanted));
- return exact.length===1?exact[0]:null;
 }
 export function animeEpisodeNumber(text:string):string|null {
  return text.normalize('NFKC').match(/第\s*(\d+(?:\.\d+)?)\s*[話回]|#\s*(\d+(?:\.\d+)?)|(?:episode|エピソード)\s*(\d+(?:\.\d+)?)|(?:^|\s)(\d+(?:\.\d+)?)\s*話/iu)?.slice(1).find(Boolean)??null;
@@ -172,8 +168,8 @@ export class AnnictCatalog {
    async()=>{
     const response=await this.transport(wikidata,{headers,redirect:'error',signal:AbortSignal.timeout(3000)});
     if(!response.ok){await response.body?.cancel();return [];}
-    const data=await response.json();
-    return (Array.isArray(data.search)?data.search:[]).flatMap((row:any)=>{
+    const data=await response.json() as {search?:unknown};
+    return (Array.isArray(data?.search)?data.search:[]).flatMap((row:any)=>{
      if(typeof row.label!=='string'||row.label.length>100)return [];
      const aliases=[row.label,...(Array.isArray(row.aliases)?row.aliases:[]),row.match?.text].filter((name):name is string=>typeof name==='string'&&name.length>=2&&name.length<=100);
      return [{title:row.label,aliases,year:null}];
@@ -182,8 +178,8 @@ export class AnnictCatalog {
    async()=>{
     const response=await this.transport('https://graphql.anilist.co',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({query:'query($search:String!){Page(page:1,perPage:5){media(search:$search,type:ANIME){title{native romaji english} synonyms seasonYear}}}',variables:{search:query}}),redirect:'error',signal:AbortSignal.timeout(3000)});
     if(!response.ok){await response.body?.cancel();return [];}
-    const data=await response.json();
-    return (Array.isArray(data.data?.Page?.media)?data.data.Page.media:[]).flatMap((row:any)=>{
+    const data=await response.json() as {data?:{Page?:{media?:unknown}}};
+    return (Array.isArray(data?.data?.Page?.media)?data.data.Page.media:[]).flatMap((row:any)=>{
      if(typeof row.title?.native!=='string'||row.title.native.length>100)return [];
      const aliases=[row.title.native,row.title.romaji,row.title.english,...(Array.isArray(row.synonyms)?row.synonyms:[])].filter((name):name is string=>typeof name==='string'&&name.length>=2&&name.length<=100);
      return [{title:row.title.native,aliases,year:Number.isInteger(row.seasonYear)?row.seasonYear:null}];
@@ -232,8 +228,8 @@ async function lookupAnimeMedia(work:AnimeWork,transport:typeof fetch):Promise<C
    const query='query($search:String!){Page(page:1,perPage:5){media(search:$search,type:ANIME){title{native romaji english} synonyms seasonYear bannerImage coverImage{extraLarge large} siteUrl trailer{id site}}}}';
    const response=await transport('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query,variables:{search:work.title}}),redirect:'error',signal:AbortSignal.timeout(5000)});
    if(!response.ok){if(cachedTransport&&response.status===429)mediaUnavailableUntil=Date.now()+Math.min(60000,Math.max(1000,Number(response.headers.get('retry-after'))*1000||60000));await response.body?.cancel();return null;}
-   const data=await response.json(),names=new Set([work.title,...work.aliases.filter(name=>!name.startsWith('#'))].map(normalizeAnimeTitle)),year=Number(work.season.match(/(\d{4})年/)?.[1])||null;
-   const matching=(Array.isArray(data.data?.Page?.media)?data.data.Page.media:[]).filter((row:CatalogMedia)=>(!year||!row.seasonYear||year===row.seasonYear)&&[row.title?.native,row.title?.romaji,row.title?.english,...(row.synonyms??[])].some(name=>typeof name==='string'&&names.has(normalizeAnimeTitle(name))));
+   const data=await response.json() as {data?:{Page?:{media?:unknown}}},names=new Set([work.title,...work.aliases.filter(name=>!name.startsWith('#'))].map(normalizeAnimeTitle)),year=Number(work.season.match(/(\d{4})年/)?.[1])||null;
+   const matching=(Array.isArray(data?.data?.Page?.media)?data.data.Page.media:[]).filter((row:CatalogMedia)=>(!year||!row.seasonYear||year===row.seasonYear)&&[row.title?.native,row.title?.romaji,row.title?.english,...(row.synonyms??[])].some(name=>typeof name==='string'&&names.has(normalizeAnimeTitle(name))));
    return matching.length===1?matching[0]:null;
   }catch{return null;}
  };
@@ -254,7 +250,7 @@ export async function fetchAnimeArtwork(work:AnimeWork,transport:typeof fetch=fe
  if(!imageFallbacks.length)try{
   const url=new URL('https://api.jikan.moe/v4/anime');url.searchParams.set('q',work.title);url.searchParams.set('limit','8');
   const response=await transport(url,{redirect:'error',signal:AbortSignal.timeout(5000)});
-  if(response.ok){const data=await response.json();const exact=(data.data??[]).filter((media:any)=>(!year||!media.year||media.year===year)&&[media.title,media.title_japanese,media.title_english,...(media.titles??[]).map((title:any)=>title.title)].some((name:unknown)=>typeof name==='string'&&names.has(normalizeAnimeTitle(name))));
+  if(response.ok){const data=await response.json() as {data?:unknown};const exact=(Array.isArray(data?.data)?data.data:[]).filter((media:any)=>(!year||!media.year||media.year===year)&&[media.title,media.title_japanese,media.title_english,...(media.titles??[]).map((title:any)=>title.title)].some((name:unknown)=>typeof name==='string'&&names.has(normalizeAnimeTitle(name))));
    if(exact.length===1){const media=exact[0];for(const value of [media.images?.webp?.large_image_url,media.images?.jpg?.large_image_url]){const image=animeArtworkUrl(value);if(image)imageFallbacks.push(image);}if(imageFallbacks.length)imageCredits.push({name:'MyAnimeList / Jikan',url:animeHttps(media.url)||'https://myanimelist.net'});}
   }else await response.body?.cancel();
  }catch{/* Keep the original metadata when all public artwork providers are unavailable. */}

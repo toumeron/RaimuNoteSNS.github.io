@@ -1,4 +1,4 @@
-import {authenticate, boundedRequest, quota} from '../_shared/security.ts';
+import { authenticate,boundedRequest,quota } from '../_shared/security.ts';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store'};
 Deno.serve(async request=>{
  if(request.method==='OPTIONS')return new Response(null,{headers});

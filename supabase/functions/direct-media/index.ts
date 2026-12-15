@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { authenticate, boundedRequest, quota, rejectSuspended } from "./../_shared/security.ts";
+import { authenticate,boundedRequest,quota,rejectSuspended } from "../_shared/security.ts";
 
 // signing
 async function cloudinarySignature(params:Record<string,string>,secret:string):Promise<string>{
@@ -61,6 +61,4 @@ async function handleDirectMedia(request:Request):Promise<Response>{
 }
 if(import.meta.main)Deno.serve(handleDirectMedia);
 
-export { handleDirectMedia };
-export { cloudinarySignature };
-export { cloudinaryDownloadUrl };
+export { cloudinaryDownloadUrl,cloudinarySignature };

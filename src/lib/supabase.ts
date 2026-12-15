@@ -1,6 +1,6 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { createPrivateMediaFetch, createSupabaseReadFetch, createDevFunctionFetch } from "@/lib/privateMediaFetch";
-import { getSavedAccountTokens, saveAccountSession } from "@/lib/savedAccounts";
+import { createDevFunctionFetch,createPrivateMediaFetch,createSupabaseReadFetch } from "@/lib/privateMediaFetch";
+import { ACTIVE_ACCOUNT_KEY,getSavedAccountTokens,saveAccountSession } from "@/lib/savedAccounts";
+import { createClient,type SupabaseClient } from "@supabase/supabase-js";
 
 // supabase
 // src/lib/supabase.ts
@@ -63,7 +63,7 @@ export async function getAccountReadClient(userId: string): Promise<SupabaseClie
   try { return await job; } finally { if (pending.get(userId) === job) pending.delete(userId); }
 }
 
-export type AccountPage<T> = { buffer: T[]; next?: number; started: boolean };
+ type AccountPage<T> = { buffer: T[]; next?: number; started: boolean };
 export type MergedCursor<T> = { sources: Record<string, AccountPage<T>>; seen: string[] };
 /** Merge ordered account streams before publishing a page, so later pages cannot jump above it. */
 export async function mergeAccountPage<T>(ids: string[], previous: MergedCursor<T> | null, load: (id: string, offset: number) => Promise<{items: T[]; next?: number}>, compare: (a: T,b: T) => number, identity: (item: T) => string, limit: number, signal?: AbortSignal) {
@@ -158,6 +158,26 @@ function companyReturnUrl(value: string | null, origin: string): string | null {
 }
 function returnToCompany(url: string) { window.location.replace(url); }
 
+/** Read the active account's entitlement from its existing server record. */
+export async function readLimeProStatus(userId:string,signal?:AbortSignal):Promise<boolean>{
+ signal?.throwIfAborted();
+ if(localStorage.getItem(ACTIVE_ACCOUNT_KEY)!==userId)return false;
+ const {data:auth,error:authError}=await supabase.auth.getSession();
+ if(authError)throw authError;
+ if(auth.session?.user.id!==userId)return false;
+ let query=supabase.from('user_entitlements').select('feature').eq('user_id',userId).eq('feature','limepro');
+ if(signal)query=query.abortSignal(signal);
+ const {data,error}=await query.maybeSingle();
+ if(error)throw error;
+ signal?.throwIfAborted();
+ return localStorage.getItem(ACTIVE_ACCOUNT_KEY)===userId&&await getCurrentUserId()===userId&&data?.feature==='limepro';
+}
+export async function requireLimePro(userId:string|null,signal?:AbortSignal):Promise<void>{
+ try{if(userId&&await readLimeProStatus(userId,signal))return;}
+ catch(cause){throw Object.assign(new Error('LimeProの利用資格を確認できませんでした'),{code:'LIMEPRO_CHECK_FAILED',cause});}
+ throw Object.assign(new Error('Blueskyのログイン・同期にはLimeProが必要です'),{code:'LIMEPRO_REQUIRED'});
+}
+
 // privateProfile
 async function getPrivateBotPrompt(userId: string): Promise<string> {
   const {data, error} = await supabase.from('profile_private_settings').select('bot_prompt').eq('user_id', userId).maybeSingle();
@@ -168,17 +188,7 @@ async function getPrivateBotPrompt(userId: string): Promise<string> {
 // listLimits
 const LIST_MEMBER_LIMIT=500;
 
-export { setAccountSuspended };
-export { isAccountReadOnly };
-export { allowAccountWrite };
-export { notifySuspendedAction };
-export { createSuspensionFetch };
-export { SUSPENSION_EVENT };
-export { SUSPENSION_MESSAGE };
-export { companyReturnUrl };
-export { returnToCompany };
-export { getPrivateBotPrompt };
-export { LIST_MEMBER_LIMIT };
+export { allowAccountWrite,companyReturnUrl,getPrivateBotPrompt,isAccountReadOnly,LIST_MEMBER_LIMIT,notifySuspendedAction,returnToCompany,setAccountSuspended,SUSPENSION_EVENT,SUSPENSION_MESSAGE };
 
 /** Keep provider IDs out of UUID foreign keys; the shared URL retains external posts/replies. */
 export async function sendLimeDrop(payload: {
@@ -194,4 +204,17 @@ export async function sendLimeDrop(payload: {
     status: 'pending',
   });
   if (error) throw error;
+}
+
+
+
+
+export async function getCurrentUserId(): Promise<string> {
+  // getUser() は毎回サーバーに通信するため、無限ループの原因になります。
+  // getSession() はメモリ/ローカルストレージのキャッシュを返すため、高速でループしません。
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user;
+
+  if (!user) throw new Error('ログインが必要です');
+  return user.id;
 }

@@ -1,0 +1,179 @@
+/* Background-enabled layout overrides; default design is kept in index.css. */
+
+html[data-lime-app-background] [data-lime-bookmarks-page] > :is([data-lime-post-card], [data-lime-comment-card]),html[data-lime-app-background]
+[data-lime-bookmarks-page] [data-lime-feed-pull-content] > :is([data-lime-post-card], [data-lime-comment-card]) {
+  width: 100% !important;
+  max-width: none !important;
+  margin-inline: 0 !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid hsl(var(--border)) !important;
+  padding-inline: 16px !important;
+}
+@media (min-width: 640px) {
+
+          html[data-lime-app-background] .lime-app-shell .comment-form-mobile-dock-input:focus-visible,html[data-lime-app-background]
+          .lime-app-shell .comment-form-bottom-nav-input:focus-visible {
+            --tw-ring-color: color-mix(in srgb, var(--primary) 55%, transparent) !important;
+            --tw-ring-offset-color: transparent !important;
+            outline: none !important;
+            box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 55%, transparent) !important;
+          }
+}
+@media(max-width:639px){html[data-lime-app-background] .community-member{padding-inline:16px;gap:8px}}
+html[data-lime-app-background] .community-member{display:flex;align-items:center;min-width:0;}
+html[data-lime-app-background] .community-member>a{flex:1 1 0;min-width:0;}
+html[data-lime-app-background] .community-member-actions{display:flex;align-items:center;gap:8px;flex:none;}
+html[data-lime-app-background] .community-member-actions:empty{display:none;}
+html[data-lime-app-background] .community-member-actions>button{flex:none;white-space:nowrap;}
+html[data-lime-app-background] .community-member strong{min-width:0;}
+html[data-lime-app-background] .community-member strong{flex-wrap:wrap;}
+@media(max-width:379px){html[data-lime-app-background] .community-member-actions{gap:4px;}}
+@media(max-width:379px){html[data-lime-app-background] .community-member-actions>button:not(.community-header-button){padding-inline:12px;font-size:13px;}}
+@media(max-width:379px){html[data-lime-app-background] .community-member strong{font-size:14px;}}
+@media(max-width:379px){html[data-lime-app-background] .community-member>a{gap:8px;}}
+@media(max-width:767px) {
+  html[data-lime-app-background] [data-lime-post-composer]:is([data-lime-timeline-composer],[data-lime-community-composer]) {
+    margin:0; padding:16px; border:0; border-bottom:1px solid hsl(var(--border));
+    border-radius:0; background:transparent; box-shadow:none; backdrop-filter:none;
+  }
+}
+@media(max-width:767px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) [data-lime-composer-actions] {
+    display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:16px; margin-left:0; margin-top:0;
+  }
+}
+@media(max-width:767px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) [data-lime-composer-tools] { flex:0 0 auto; flex-wrap:nowrap; gap:0; }
+}
+@media(max-width:767px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) [data-lime-composer-tools] > span { white-space:nowrap; }
+}
+@media(max-width:767px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) [data-lime-composer-tools] > * { flex-shrink:0; }
+}
+@media(max-width:767px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) [data-lime-composer-text] { font-size:17px; line-height:1.625; }
+}
+@media(max-width:767px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) textarea[data-lime-composer-text] { min-height:56px!important; }
+}
+@media(max-width:767px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) [data-lime-post-submit] { height:36px; padding-inline:16px; font-size:14px; }
+}
+
+@media(max-width:359px) {
+  html[data-lime-app-background] :is([data-lime-timeline-composer],[data-lime-community-composer]) [data-lime-composer-tools] :is([data-lime-composer-tool],[data-lime-composer-audience]) { width:32px!important; min-width:32px; }
+}
+
+@media(min-width:640px){
+ html[data-lime-app-background] .lime-app-shell :is([data-lime-profile-posts],[data-lime-list-posts],[data-lime-search-result-row],.community-posts,.post-activity-panel) [data-lime-comment-card]:not([data-lime-embedded]):not([data-lime-thread-item]){max-width:none;margin-inline:0;padding-inline:16px;}
+}
+@media(max-width:639px){
+ html[data-lime-app-background] .post-activity-panel>[data-lime-post-card]:not([data-lime-embedded]){padding-inline:16px;}
+}
+@media(max-width:639px){
+ html[data-lime-app-background] :is([data-lime-profile-posts],[data-lime-list-posts],[data-lime-search-result-row]) [data-lime-comment-card].comment-list-mobile-item:not([data-lime-embedded]):not([data-lime-thread-item]){padding-inline:0!important;}
+}
+
+/* Background appearance: a page canvas and opaque overlays, never resized controls. */
+html[data-lime-app-background] {
+  --app-tone: var(--background);
+  --app-overlay: var(--app-tone);
+  --app-line: hsl(var(--border) / .60);
+  --app-text: hsl(var(--foreground));
+  --app-muted: hsl(var(--muted-foreground));
+  --app-highlight: hsl(var(--secondary));
+}
+html[data-lime-app-background] body { isolation: isolate; }
+html[data-lime-app-background] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--lime-app-background-image);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+/* Static page content exposes the single canvas instead of covering it with panels. */
+html[data-lime-app-background] [data-lime-mobile-shell],
+html[data-lime-app-background] [data-lime-page-canvas],
+html[data-lime-app-background] :is(.lime-app-shell, [data-lime-mobile-shell]) :is(
+  .lime-desktop-column, .lime-desktop-menu, .lime-desktop-discover,
+  [data-lime-mobile-shell], [data-lime-page-canvas], [data-lime-content-surface],
+  [data-lime-post-card], [data-lime-comment-card], [data-lime-post-composer],
+  [data-lime-quoted-post], [data-lime-profile-page], [data-lime-profile-header], [data-lime-account-about],
+  [data-lime-post-detail-card], .anime-history, .anime-history-list,
+  .community-page, .community-summary, .community-member, .community-card, .community-spotlight,
+  .lime-media-detail,
+  .settings-page, .settings-navigation, .settings-detail,
+  .settings-detail > section > :first-child,
+  .lime-desktop-discover > div > div,
+  [data-lime-media-viewport], [data-lime-media-viewport] > main,
+  [data-lime-media-viewport] > main > section
+) {
+  background-color: transparent !important;
+  box-shadow: none;
+}
+html[data-lime-app-background] .lime-app-shell { --desktop-line: var(--app-line) !important; }
+/* Fixed/sticky UI must stop the underlying post text and icons showing through. */
+html[data-lime-app-background] :is(
+  [data-lime-app-header]:not(.lime-profile-controls-host):not([data-lime-community-detail-header="true"]):not([data-lime-mobile-profile-header-hidden="true"]),
+  [data-lime-bookmarks-header], [data-lime-search-header],
+  [data-lime-bottom-nav-root]
+) {
+  color: var(--app-text);
+  background: var(--app-overlay) !important;
+}
+html[data-lime-app-background] :is([data-lime-app-header]:not([data-lime-mobile-profile-header-hidden="true"]):not([data-lime-community-detail-header="true"]), [data-lime-profile-tabs-header], [data-community-tab-header])
+  :is([data-lime-header-row], [data-lime-feed-tab-row], [data-lime-profile-tabs-backdrop]) {
+  background: transparent !important;
+}
+html[data-lime-app-background] [data-lime-profile-tabs-divider] { background-color: var(--app-line) !important; }
+
+/* Paint only when BOTH the existing tracking header and the tabs have pinned. */
+html[data-lime-app-background] :is([data-lime-profile-tabs-header], [data-community-tab-header]),
+html[data-lime-app-background] :is([data-lime-profile-tabs-header], [data-community-tab-header]) [data-lime-profile-tabs-backdrop] {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-lime-app-background]:has([data-lime-app-header][data-lime-profile-scrolled="true"])
+  :is([data-lime-profile-tabs-header], [data-community-tab-header])[data-lime-tabs-pinned="true"] {
+  background: var(--app-overlay) !important;
+}
+
+/* Retain the existing tab indicator and motion; selected tabs never get a filled block. */
+html[data-lime-app-background] :is(.lime-app-shell, [data-lime-mobile-shell]) [role="tablist"] {
+  color: var(--app-text);
+  background: var(--app-overlay) !important;
+  box-shadow: none !important;
+}
+html[data-lime-app-background] :is([data-lime-app-header], [data-lime-profile-tabs-header], [data-community-tab-header], [data-lime-search-header]) [role="tablist"] { background: transparent !important; }
+html[data-lime-app-background] :is(.lime-app-shell, [data-lime-mobile-shell]) [role="tablist"] [role="tab"] {
+  color: var(--app-muted) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html[data-lime-app-background] :is(.lime-app-shell, [data-lime-mobile-shell]) [role="tablist"] [role="tab"]:is([data-state="active"], [aria-selected="true"]) {
+  color: var(--app-text) !important;
+  background-color: transparent !important;
+}
+html[data-lime-app-background] [data-lime-timeline-tabs] > button { color: var(--app-muted); }
+html[data-lime-app-background] [data-lime-desktop-sidebar][data-lime-sidebar-expanded]
+  :is([data-lime-sidebar-item], [data-lime-sidebar-item-icon], [data-lime-sidebar-item-label]) { color: var(--app-text) !important; }
+html[data-lime-app-background] .lime-desktop-discover [data-lime-trend-rank-label] { color: var(--app-muted) !important; }
+
+/* Inline settings may expose the image; portal forms keep the default design. */
+html[data-lime-app-background] .settings-page
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), textarea, select) {
+  background-color: transparent;
+  color: var(--app-text);
+}
+html[data-lime-app-background] .settings-page :is(input, textarea)::placeholder { color: var(--app-muted); }
+@media (hover: hover) {
+  html[data-lime-app-background] :is(.lime-app-shell, [data-lime-mobile-shell]) [role="tablist"] [role="tab"]:hover { background-color: transparent !important; }
+}

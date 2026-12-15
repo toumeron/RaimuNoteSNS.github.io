@@ -1,23 +1,22 @@
-import { useState, useMemo, useEffect, useRef } from "react";
-import { useSearchParams, Link, Navigate, useLocation } from "react-router-dom";
-import { Check, CheckCircle2, Hash, Loader2, Plus, X, AtSign, Bell, Heart, MessageCircle, Repeat2, Smile, UserPlus } from "lucide-react";
-import { useTopics, useNewsStory } from "@/hooks/useTopics";
-import { TOPICS, EMPTY_TOPIC_PREFERENCES, type TopicId } from "@/lib/recommendations";
-import { Button } from "@/components/ui/button";
-import { PrivateAccountBadge, Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar,AvatarFallback,AvatarImage,PrivateAccountBadge } from "@/components/avatar";
+import { Button } from "@/components/button";
+import { useNewsStory,useTopics } from "@/hooks/useFeed";
 import { useAutoPagination } from "@/hooks/useViewportWidth";
+import { EMPTY_TOPIC_PREFERENCES,TOPICS,type TopicId } from "@/lib/recommendations";
+import { AtSign,Bell,Check,CheckCircle2,Hash,Heart,Loader2,MessageCircle,Plus,Repeat2,Smile,UserPlus,X } from "lucide-react";
+import { useEffect,useMemo,useRef,useState } from "react";
+import { Link,Navigate,useLocation,useSearchParams } from "react-router-dom";
 
-import { useInfiniteQuery, useQuery, type InfiniteData, useQueryClient } from "@tanstack/react-query";
-import { formatRelative } from "@/lib/utils";
-import { getNewsHistory, getNewsRelatedPosts } from "@/api/search-news";
+import { getNewsHistory,getNewsRelatedPosts } from "@/api/search-news";
+import { getNotifications,groupNotifications,markAllNotificationsRead,notificationDescription,notificationLink,type NotificationKind,type NotificationRow } from "@/api/users";
+import { PostCard } from "@/components/PostCard";
+import { SearchTabIndicator } from "@/components/SearchExploreContent";
 import { useAuth } from "@/hooks/useAuth";
-import { PostCard } from "@/components/feed/PostCard";
-import { SearchTabIndicator } from "@/components/search/SearchExploreContent";
+import { useSharedNotifications } from "@/hooks/useFeed";
 import { useSharedDisplay } from "@/lib/externalAccounts";
-import { useSharedNotifications } from "@/hooks/useSharedAccountLists";
-import { supabase } from "@/lib/supabase";
-import { getAccountReadClient } from "@/lib/supabase";
-import { getNotifications, groupNotifications, markAllNotificationsRead, notificationDescription, notificationLink, type NotificationKind, type NotificationRow } from "@/api/users";
+import { getAccountReadClient,supabase } from "@/lib/supabase";
+import { formatRelative } from "@/lib/utils";
+import { useInfiniteQuery,useQuery,useQueryClient,type InfiniteData } from "@tanstack/react-query";
 
 // Topics
 function Topics() {
@@ -212,7 +211,4 @@ const NotFound = () => {
   );
 };
 
-export { Topics as default };
-export { NewsPage };
-export { Notifications };
-export { NotFound };
+export { Topics as default,NewsPage,NotFound,Notifications };

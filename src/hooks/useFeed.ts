@@ -1,17 +1,21 @@
-import { completeSavedPosts } from "@/api/external-posts";
-import { useMutation, useQuery, useInfiniteQuery, useQueryClient, type InfiniteData, type QueryKey } from "@tanstack/react-query";
-import { createPost, getFeed, getFollowingFeed, getPostById, getPostsByUser, toggleLike, toggleRepost, getProfilePosts } from "@/api/posts";
-import { supabase } from "@/lib/supabase";
-import { getCurrentUserId } from "@/lib/currentUser";
-import { type PostWithAuthor, type CommentWithAuthor, User } from "@/types/index";
-import { toast } from "sonner";
-import { useEffect, useState } from "react";
-import { initialiseExternalAccounts, setExternalAccountOwner, completeExternalPostAuthors } from "@/lib/externalAccounts";
+import { completeSavedPosts,createComment,getCommentsByPost,profileHighlightsKey,type CommentInput } from "@/api/external-posts";
+import { createPost,getFeed,getFollowingFeed,getHighlightedPosts,getListNativePosts,getPostById,toggleRepost } from "@/api/posts";
+import { createRecommendationFeedback,dismissRecommendation } from "@/api/recommendations";
+import { getLatestSearchNews,getNewsStory } from "@/api/search-news";
+import { createTopicCursor,getTopicPage,getTopicPreferences,getTrendRanking,topicsKey,updateTopicPreferences } from "@/api/topics";
+import { getBookmarkPage,getFollowStats,getList,getListCatalog,getLists,getNotifications,getSearchFollowingUsers,getUserByUsername,listsKey,spaceRpc,toggleFollow,updateProfile,type NotificationRow } from "@/api/users";
 import { useAuth } from "@/hooks/useAuth";
-import { fetchBlueskyAuthorFeed, getConfiguredExternalHandles } from "@/lib/bluesky";
-import { createTimelineCursor, loadTimelinePage, searchTermSuggestions, watchTimelineSources, collectReadyTimelineSources, type TimelinePage } from "@/lib/utils";
-import { createComment, getCommentsByPost, type CommentInput } from "@/api/external-posts";
-import { getUserByUsername, updateProfile, getFollowStats, toggleFollow, getSearchFollowingUsers } from "@/api/users";
+import { observePostElements } from "@/hooks/useViewportWidth";
+import { fetchBlueskyAuthorFeed,getConfiguredExternalHandles } from "@/lib/bluesky";
+import { completeExternalPostAuthors,initialiseExternalAccounts,setExternalAccountOwner } from "@/lib/externalAccounts";
+import { bookmarkAssetUrls,deleteOfflineBookmarks,downloadBookmarkAssets,fetchLinkPreview,isInstalledPwa,openOfflineBookmarks,readOfflineBookmarks,singlePreviewUrl,writeOfflineBookmarks,type LinkPreview,type OfflineSpaceCard } from "@/lib/mediaThumbnail";
+import { recommendationIsDismissed,type TopicId } from "@/lib/recommendations";
+import { getAccountReadClient,getCurrentUserId,mergeAccountPage,supabase,type MergedCursor } from "@/lib/supabase";
+import { collectReadyTimelineSources,createTimelineCursor,loadChronologicalTimelinePage,loadTimelinePage,searchTermSuggestions,spaceLinkIn,splitStickers,stickerUrl,watchTimelineSources,type CustomSticker,type TimelinePage } from "@/lib/utils";
+import { User,type CommentWithAuthor,type PostWithAuthor } from "@/types/index";
+import { useInfiniteQuery,useMutation,useQuery,useQueryClient,type InfiniteData,type QueryKey } from "@tanstack/react-query";
+import { useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore } from "react";
+import { toast } from "sonner";
 
 // useFeed
 /**
@@ -20,116 +24,7 @@ import { getUserByUsername, updateProfile, getFollowStats, toggleFollow, getSear
  */
 const feedKey = ['feed'] as const;
 
-const feedKeys = {
-  all: ['feed', 'all'] as const,
-  following: ['feed', 'following'] as const,
-};
-
 const postKey = (id: string) => ['post', id] as const;
-const userPostsKey = (userId: string) => ['posts', 'user', userId] as const;
-
-const LIMIT = 10;
-
-type ViewerPostAccess = {
-  currentUserId: string | null;
-  authorIdsFollowingViewer: Set<string>;
-  creatorIdsViewerIsMemberOf: Set<string>;
-};
-
-const getPostAuthorId = (post: any) => {
-  return post?.user_id ?? post?.userId ?? post?.author?.id ?? post?.profiles?.id ?? '';
-};
-
-const getViewerPostAccess = async (): Promise<ViewerPostAccess> => {
-  const currentUserId = await getCurrentUserId();
-
-  if (!currentUserId) {
-    return {
-      currentUserId: null,
-      authorIdsFollowingViewer: new Set<string>(),
-      creatorIdsViewerIsMemberOf: new Set<string>(),
-    };
-  }
-
-  const [followsRes, membershipsRes] = await Promise.all([
-    supabase
-      .from('follows')
-      .select('follower_id')
-      .eq('followee_id', currentUserId),
-    supabase
-      .from('memberships')
-      .select('creator_id')
-      .eq('member_id', currentUserId),
-  ]);
-
-  if (followsRes.error) throw followsRes.error;
-  if (membershipsRes.error) throw membershipsRes.error;
-
-  return {
-    currentUserId,
-    authorIdsFollowingViewer: new Set(
-      (followsRes.data || [])
-        .map((follow: any) => follow.follower_id)
-        .filter(Boolean),
-    ),
-    creatorIdsViewerIsMemberOf: new Set(
-      (membershipsRes.data || [])
-        .map((membership: any) => membership.creator_id)
-        .filter(Boolean),
-    ),
-  };
-};
-
-const canViewPost = (
-  post: any,
-  currentUserId: string | null,
-  authorIdsFollowingViewer: Set<string>,
-  creatorIdsViewerIsMemberOf: Set<string>,
-) => {
-  const visibility = post?.visibility ?? 'public';
-  const postAuthorId = getPostAuthorId(post);
-
-  if (visibility === 'public') return true;
-
-  if (!currentUserId) return false;
-
-  if (currentUserId === postAuthorId) return true;
-
-  if (visibility === 'following') {
-    return authorIdsFollowingViewer.has(postAuthorId);
-  }
-
-  if (visibility === 'members') {
-    return creatorIdsViewerIsMemberOf.has(postAuthorId);
-  }
-
-  return false;
-};
-
-/**
- * タイムライン用フック
- * tabの状態に応じてフェッチ先とキャッシュキーを動的に切り替えます
- */
-const useFeed = (tab: 'all' | 'following' = 'all') =>
-  useInfiniteQuery({
-    queryKey: tab === 'all' ? feedKeys.all : feedKeys.following,
-    queryFn: ({ pageParam = 0,signal }) => {
-      return tab === 'all'
-        ? getFeed(pageParam as number, LIMIT,undefined,signal)
-        : getFollowingFeed(pageParam as number, LIMIT,undefined,signal);
-    },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      // 取得したデータがLIMIT未満なら次ページなし
-      return lastPage.length < LIMIT ? undefined : allPages.length;
-    },
-    // タブ切り替え時に以前のデータを保持することで、
-    // ローディング中の「ガタつき」や「表示消失」を防ぎます
-    placeholderData: (previousData) => previousData,
-    // キャッシュ保持時間の設定（必要に応じて）
-    staleTime: 1000 * 60,
-    retry:false,
-  });
 
 /**
  * 個別投稿取得
@@ -139,36 +34,6 @@ const usePost = (id: string,communityId?:string) =>
     queryKey: communityId?[...postKey(id),'community',communityId]:postKey(id),
     queryFn: () => getPostById(id,undefined,communityId),
     enabled: !!id,
-    retry:false,
-  });
-
-/**
- * 特定ユーザーの投稿一覧
- *
- * 限定公開 following の表示条件:
- * 閲覧者が投稿者をフォローしているかではなく、
- * 投稿者が閲覧者をフォローしている場合のみ表示します。
- *
- * メンバー限定 members の表示条件:
- * 閲覧者が投稿者(creator)のメンバーになっている場合のみ表示します。
- */
-const useUserPosts = (userId: string | undefined) =>
-  useQuery({
-    queryKey: userPostsKey(userId ?? ''),
-    queryFn: async () => {
-      const [posts, { currentUserId, authorIdsFollowingViewer, creatorIdsViewerIsMemberOf }] =
-        await Promise.all([getPostsByUser(userId!), getViewerPostAccess()]);
-
-      return posts.filter((post: any) => {
-        return canViewPost(
-          post,
-          currentUserId,
-          authorIdsFollowingViewer,
-          creatorIdsViewerIsMemberOf,
-        );
-      });
-    },
-    enabled: !!userId,
     retry:false,
   });
 
@@ -230,35 +95,6 @@ const updatePostInCache = (
 };
 
 /**
- * いいねトグル
- */
-const useToggleLike = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (postId: string) => toggleLike(postId),
-    onMutate: async (postId) => {
-      // 進行中のリフェッチをキャンセルして、楽観的更新と衝突しないようにする
-      await qc.cancelQueries({ queryKey: feedKey });
-      await qc.cancelQueries({ queryKey: postKey(postId) });
-
-      const flip = (p: PostWithAuthor): PostWithAuthor => ({
-        ...p,
-        likedByMe: !p.likedByMe,
-        likesCount: p.likesCount + (p.likedByMe ? -1 : 1),
-      });
-
-      updatePostInCache(qc, postId, flip);
-    },
-    onError: (err, postId) => {
-      // 失敗時は整合性を保つためリフェッチを実行
-      qc.invalidateQueries({ queryKey: feedKey });
-      qc.invalidateQueries({ queryKey: postKey(postId) });
-      toast.error('いいねの更新に失敗しました');
-    },
-  });
-};
-
-/**
  * リポストトグル
  */
 const useToggleRepost = () => {
@@ -300,7 +136,6 @@ const useToggleRepost = () => {
 // useTimelineFeed
 function useTimelineFeed(tab: 'all' | 'following', enabled = true) {
   const {user,loading}=useAuth();
-  const client=useQueryClient();
   const [handles, setHandles] = useState(getConfiguredExternalHandles);
   useEffect(() => {
     if(tab!=='following')return;
@@ -321,21 +156,24 @@ function useTimelineFeed(tab: 'all' | 'following', enabled = true) {
     };
   }, [user?.id,tab]);
 
-  const sourceHandles=tab==='following'?handles:[];
-  const queryKey=['feed',tab,tab==='all'?'timeline-native-v3':'timeline-v2',user?.id,sourceHandles];
+  const sourceHandles=tab==='following'?[...new Set(handles)].sort():[];
+  const queryKey=['feed',tab,tab==='all'?'timeline-native-v3':'timeline-complete-v4',user?.id,sourceHandles];
   const query=useInfiniteQuery({
     enabled:enabled&&!loading&&!!user,
     queryKey,
     initialPageParam: createTimelineCursor(sourceHandles),
-    queryFn: ({ pageParam, signal }) => loadTimelinePage(pageParam, {
-      lime: (page,limit,before)=>(tab === 'all' ? getFeed : getFollowingFeed)(page,limit,before,signal),
-      bluesky: (actor,cursor,limit)=>fetchBlueskyAuthorFeed({actor,cursor,limit,signal}),
-    }),
+    queryFn: ({ pageParam, signal }) => {
+      const sources = {
+      lime: (page:number,limit:number,before?:Parameters<typeof getFeed>[2])=>(tab === 'all' ? getFeed : getFollowingFeed)(page,limit,before,signal),
+      bluesky: (actor:string,cursor:string|null,limit:number)=>fetchBlueskyAuthorFeed({actor,cursor,limit,signal,priority:'interactive'}),
+      };
+      return tab==='following' ? loadChronologicalTimelinePage(pageParam,sources) : loadTimelinePage(pageParam,sources);
+    },
     getNextPageParam: lastPage => lastPage.next,
     staleTime: 1000 * 60,
     retry:false,
   });
-  useTimelineSourceUpdates(queryKey,query.data,query.isFetching,enabled);
+  useTimelineSourceUpdates(queryKey,query.data,query.isFetching,enabled&&tab==='all');
   return query;
 }
 
@@ -609,7 +447,6 @@ const useCreateComment = (postId: string) => {
 // useProfile
 const profileKey = (username: string) => ['profile', username] as const;
 const followStatsKey = (userId: string) => ['follow-stats', userId] as const;
-const useProfileUserPostsKey = (userId: string) => ['posts', 'user', userId] as const;
 const userLikesKey = (userId: string) => ['posts', 'likes', userId] as const;
 const userMediaKey = (userId: string) => ['posts', 'media', userId] as const;
 const userReactionsKey = (userId: string) => ['posts', 'reactions', userId] as const;
@@ -817,27 +654,6 @@ const useProfile = (username: string | undefined) =>
     queryKey: profileKey(username ?? ''),
     queryFn: () => getUserByUsername(username!),
     enabled: !!username,
-  });
-
-/**
- * プロフィール画面用：投稿一覧
- *
- * 限定公開 following の正しい条件:
- * 投稿者が閲覧者をフォローしている場合のみ表示する。
- */
-const useUserPostsInfinite = (userId: string | undefined) =>
-  useInfiniteQuery({
-    queryKey: useProfileUserPostsKey(userId ?? ''),
-    queryFn: async ({ pageParam = 0 }) => {
-      if (!userId) return [];
-
-      return getProfilePosts(userId, pageParam as number, UseProfileLIMIT);
-    },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      return (lastPage?.length ?? 0) < UseProfileLIMIT ? undefined : allPages.length;
-    },
-    enabled: !!userId,
   });
 
 /**
@@ -1112,6 +928,7 @@ const useToggleFollow = (targetUserId: string) => {
       qc.invalidateQueries({ queryKey: followStatsKey(targetUserId) });
       qc.invalidateQueries({ queryKey: ['follow-stats', 'known-followers'] });
       qc.invalidateQueries({ queryKey: ['follow-list'] });
+      qc.invalidateQueries({ queryKey: ['feed','following'] });
     },
     onError: () => {
       toast.error('フォロー操作に失敗しました');
@@ -1142,34 +959,7 @@ const useUpdateProfile = (userId: string) => {
   });
 };
 
-export { feedKey };
-export { feedKeys };
-export { postKey };
-export { userPostsKey };
-export { useFeed };
-export { usePost };
-export { useUserPosts };
-export { useCreatePost };
-export { useToggleLike };
-export { useToggleRepost };
-export { useTimelineFeed };
-export { commentsKey };
-export { useComments };
-export { useCreateComment };
-export { profileKey };
-export { followStatsKey };
-export { useProfileUserPostsKey };
-export { userLikesKey };
-export { userMediaKey };
-export { userReactionsKey };
-export { useProfile };
-export { useUserPostsInfinite };
-export { useUserLikesInfinite };
-export { useUserMediaInfinite };
-export { useUserReactionsInfinite };
-export { useFollowStats };
-export { useToggleFollow };
-export { useUpdateProfile };
+export { postKey,useComments,useCreateComment,useCreatePost,useFollowStats,usePost,useProfile,useTimelineFeed,useToggleFollow,useToggleRepost,useUpdateProfile,useUserLikesInfinite,useUserMediaInfinite,useUserReactionsInfinite };
 
 
 // useSearchFollowing
@@ -1194,7 +984,7 @@ export function useSearchTermSuggestions(query:string,enabled=true){
 
 // useTimelineSourceUpdates
 /** Publish every delayed account as it finishes, even if the user has not scrolled again. */
-export function useTimelineSourceUpdates(queryKey:QueryKey,data:InfiniteData<TimelinePage>|undefined,fetching:boolean,enabled=true){
+ function useTimelineSourceUpdates(queryKey:QueryKey,data:InfiniteData<TimelinePage>|undefined,fetching:boolean,enabled=true){
  const client=useQueryClient(),key=JSON.stringify(queryKey);
  useEffect(()=>{
   const cursor=data?.pages.at(-1)?.next;if(!enabled||fetching||!cursor)return;
@@ -1210,3 +1000,419 @@ export function useTimelineSourceUpdates(queryKey:QueryKey,data:InfiniteData<Tim
   });
  },[client,key,data,fetching,enabled]);
 }
+
+// useTopics
+function useTopics() {
+ const {user}=useAuth(),client=useQueryClient();
+ const query=useQuery({queryKey:topicsKey(user?.id),queryFn:()=>getTopicPreferences(user!.id),enabled:!!user,staleTime:0});
+ const mutation=useMutation({mutationFn:({ids,status}:{ids:TopicId[];status:'follow'|'dismiss'|'clear'})=>updateTopicPreferences(ids,status),onSuccess:async()=>{
+   await Promise.all([client.invalidateQueries({queryKey:topicsKey(user?.id)}),client.invalidateQueries({queryKey:['feed','recommended']}),client.invalidateQueries({queryKey:['recommendation-preferences',user?.id??null]})]);
+ }});
+ return {...query,mutation};
+}
+
+// useTopicFeed
+function useTopicFeed(topic?:TopicId) {
+ const {user,loading}=useAuth(),client=useQueryClient();
+ const queryKey=['feed','topic',user?.id??null,topic??null,'twitter-v1'];
+ const query=useInfiniteQuery({queryKey,enabled:!!topic&&!loading,initialPageParam:topic?createTopicCursor(topic):undefined,
+  queryFn:({pageParam,signal})=>getTopicPage(pageParam!,user?.id??null,signal),getNextPageParam:page=>page.next,
+  retry:false,gcTime:60000,staleTime:60000,refetchOnWindowFocus:false,refetchOnMount:false});
+ const count=query.data?.pages.reduce((sum,page)=>sum+page.posts.length,0)??0;
+ const automaticPaused=!!query.data?.pages.at(-1)?.automaticPaused;
+ const isFilling=!!topic&&!automaticPaused&&count<6&&!!query.hasNextPage&&!query.isError&&!query.isFetchNextPageError&&(query.data?.pages.length??0)<4;
+ useEffect(()=>{if(isFilling&&!query.isFetching)void query.fetchNextPage({cancelRefetch:false});},[isFilling,query.isFetching,query.data?.pages.length]);
+ const dismiss=useCallback(async(post:PostWithAuthor)=>{
+  await dismissRecommendation(post);
+  const feedback=createRecommendationFeedback(post);
+  client.setQueryData<typeof query.data>(queryKey,data=>data?{...data,pages:data.pages.map(page=>{
+   const preferences={...page.preferences,feedback:[feedback,...(page.preferences.feedback??[])]};
+   return {...page,preferences,posts:page.posts.filter(row=>!recommendationIsDismissed(row,preferences)),next:page.next?{...page.next,preferences}:undefined};
+  })}:data);
+ },[client,user?.id,topic]);
+ return {...query,automaticPaused,isFilling,dismiss};
+}
+
+// useLists
+const uuid=/^[0-9a-f-]{36}$/i;
+function useListCatalog(owner?:string){return useQuery({queryKey:['list-catalog',owner??null],queryFn:()=>getListCatalog(owner!),enabled:!!owner,staleTime:60000,refetchOnWindowFocus:false});}
+function useLists(owner?:string){return useQuery({queryKey:listsKey(owner),queryFn:()=>getLists(owner),enabled:!!owner,staleTime:60000,refetchOnWindowFocus:false});}
+function useList(id?:string){const {user}=useAuth();return useQuery({queryKey:['user-list',user?.id??null,id],queryFn:()=>getList(id!),enabled:!!id,staleTime:60000,refetchOnWindowFocus:false});}
+function useListFeed(id?:string){
+ const {user}=useAuth();const list=useList(id);const members=list.data?.members??[];
+ const native=members.filter(member=>uuid.test(member.id)).map(member=>member.id);
+ const external=members.filter(member=>!uuid.test(member.id)).map(member=>member.id.startsWith('misskey-user:')?member.username:member.id);
+ const queryKey=['feed','list',user?.id??null,id,list.data?.updated_at,'timeline-v2'];
+ const query=useInfiniteQuery({queryKey,enabled:!!id&&!!list.data,
+ initialPageParam:createTimelineCursor(external),queryFn:({pageParam,signal})=>loadTimelinePage(pageParam,{lime:(page,limit,before)=>getListNativePosts(native,page,limit,before,signal),bluesky:(actor,cursor,limit)=>fetchBlueskyAuthorFeed({actor,cursor,limit,signal})}),getNextPageParam:page=>page.next,staleTime:60000,refetchOnWindowFocus:false,retry:false});
+ useTimelineSourceUpdates(queryKey,query.data,query.isFetching,!!id);
+ return {...query,isLoading:list.isLoading||query.isLoading,isError:list.isError||query.isError,error:list.error??query.error,refetch:async()=>{await list.refetch();return query.refetch();}};
+}
+function useInvalidateLists(){const client=useQueryClient();return async()=>{await Promise.all([client.invalidateQueries({queryKey:['list-catalog']}),client.invalidateQueries({queryKey:['user-lists']}),client.invalidateQueries({queryKey:['user-list']}),client.invalidateQueries({queryKey:['feed','list']})]);};}
+
+// useProfileHighlights
+const LIMIT = 10;
+
+// The first page also determines whether the profile should show the tab.
+// Include the viewer so cached private posts cannot cross account boundaries.
+const useProfileHighlights = (userId: string | undefined, viewerId: string | undefined) =>
+  useInfiniteQuery({
+    queryKey: [...profileHighlightsKey(userId ?? ''), viewerId ?? null],
+    queryFn: ({ pageParam }) => getHighlightedPosts(userId!, pageParam, LIMIT),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => lastPage.length < LIMIT ? undefined : allPages.length,
+    enabled: !!userId,
+  });
+
+// useTrends
+// Both views observe one snapshot, including refreshes and requests in flight.
+function useTrends() {
+  return useQuery({
+    queryKey: ['trend-ranking'], queryFn: getTrendRanking,
+    staleTime: 5 * 60 * 1000, retry: 1,
+  });
+}
+
+const eventName = 'lime-hidden-trends-changed';
+const memory = new Map<string, string>();
+function read(key: string): string {
+  if (memory.has(key)) return memory.get(key)!;
+  try { return localStorage.getItem(key) ?? '[]'; } catch { return '[]'; }
+}
+function subscribe(callback: () => void) {
+  const storageChanged = (event: StorageEvent) => {
+    if (event.key === null) memory.clear();
+    else if (event.key.startsWith('lime_hidden_trends:')) memory.delete(event.key);
+    else return;
+    callback();
+  };
+  window.addEventListener(eventName, callback);
+  window.addEventListener('storage', storageChanged);
+  return () => {
+    window.removeEventListener(eventName, callback);
+    window.removeEventListener('storage', storageChanged);
+  };
+}
+function useHiddenTrends(viewerId: string | null) {
+  const key = `lime_hidden_trends:${viewerId ?? 'guest'}`;
+  const snapshot = useSyncExternalStore(subscribe, useCallback(() => read(key), [key]), () => '[]');
+  const hidden = useMemo(() => {
+    try {
+      const value = JSON.parse(snapshot);
+      return new Set<string>(Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
+    } catch { return new Set<string>(); }
+  }, [snapshot]);
+  const hide = useCallback((title: string) => {
+    const value = JSON.stringify([...new Set([...hidden, title])].slice(-200));
+    memory.set(key, value);
+    try { localStorage.setItem(key, value); } catch { /* Keep both views synchronized without storage. */ }
+    window.dispatchEvent(new Event(eventName));
+  }, [key, hidden]);
+  return [hidden, hide] as const;
+}
+
+// useSearchNews
+function useSearchNews(viewerId:string|null) {
+  return useQuery({
+    queryKey:['search-news',viewerId],
+    queryFn:getLatestSearchNews,
+    staleTime:60000,
+    gcTime:300000,
+    refetchOnWindowFocus:false,
+  });
+}
+
+function useNewsStory(storyId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ['news-story', storyId],
+    enabled,
+    queryFn: () => getNewsStory(storyId),
+    staleTime: 60000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+// useSearchExploreTab
+const SEARCH_EXPLORE_TABS = [
+  {value: 'explore', label: '話題を検索'},
+  {value: 'trends', label: 'トレンド'},
+  {value: 'sports', label: 'スポーツ'},
+  {value: 'entertainment', label: 'エンターテインメント'},
+] as const;
+type SearchExploreTab = typeof SEARCH_EXPLORE_TABS[number]['value'];
+const useSearchExploreTabEventName = 'lime-search-explore-tab-changed';
+const storageKey = 'lime_search_explore_tab';
+function readTab(): SearchExploreTab {
+  let stored: string | null = null;
+  try { stored = localStorage.getItem(storageKey); } catch { /* Storage can be unavailable in private browsing. */ }
+  return SEARCH_EXPLORE_TABS.find(tab => tab.value === stored)?.value ?? 'explore';
+}
+function useSearchExploreTab() {
+  const [tab, setTab] = useState<SearchExploreTab>(readTab);
+  useEffect(() => {
+    const update = (event: Event) => { const value = (event as CustomEvent<SearchExploreTab>).detail; setTab(SEARCH_EXPLORE_TABS.some(tab => tab.value === value) ? value : readTab()); };
+    window.addEventListener(useSearchExploreTabEventName, update);
+    return () => window.removeEventListener(useSearchExploreTabEventName, update);
+  }, []);
+  const changeTab = useCallback((value: SearchExploreTab) => {
+    try { localStorage.setItem(storageKey, value); } catch { /* Keep tabs usable without storage. */ }
+    setTab(value);
+    window.dispatchEvent(new CustomEvent(useSearchExploreTabEventName, {detail: value}));
+  }, []);
+  return [tab, changeTab] as const;
+}
+
+// useTrendViews
+// trendViews
+// Keep actual views across refreshes, independently for each local account.
+const useTrendViewsMemory=new Map<string,Set<string>>();
+const serialized=new Map<string,string|null>();
+const key=(viewerId:string|null)=>`lime_trend_views:${viewerId??'guest'}`;
+function readTrendViews(viewerId:string|null):Set<string>{
+ const scope=key(viewerId),views=new Set(useTrendViewsMemory.get(scope));
+ try{
+  const raw=localStorage.getItem(scope);
+  if(!serialized.has(scope)||serialized.get(scope)!==raw){
+   const stored:unknown=JSON.parse(raw??'[]');
+   if(Array.isArray(stored))for(const id of stored)if(typeof id==='string')views.add(id);
+   serialized.set(scope,raw);
+  }
+ }catch{/* Keep browsing if storage is unavailable. */}
+ useTrendViewsMemory.set(scope,views);return new Set(views);
+}
+function recordTrendView(id:string,viewerId:string|null):void{
+ recordTrendDeliveries([id],viewerId);
+}
+/** Suppress already delivered cards even after a fast scroll or a refresh. */
+function recordTrendDeliveries(ids:Iterable<string>,viewerId:string|null):void{
+ const views=readTrendViews(viewerId),before=views.size;for(const id of ids)views.add(id);
+ if(views.size===before)return;
+ useTrendViewsMemory.set(key(viewerId),views);
+ try{const raw=JSON.stringify([...views]);localStorage.setItem(key(viewerId),raw);serialized.set(key(viewerId),raw);}catch{/* Retain session history if storage is full. */}
+}
+
+// useTrendViews
+/** Count actual visible impressions, not virtualized rows or quick scrolls. */
+function useTrendViews(enabled:boolean,viewerId:string|null) {
+  useEffect(()=>{
+    if(!enabled || typeof IntersectionObserver==='undefined') return;
+    const observed=new Map<Element,string|null>();
+    const recorded=new Set<string>();
+    const timers=new Map<Element,ReturnType<typeof setTimeout>>();
+    const clear=(element:Element)=>{const timer=timers.get(element);if(timer) clearTimeout(timer);timers.delete(element);};
+    const observer=new IntersectionObserver(entries=>{
+      for(const entry of entries) {
+        const id=entry.target.getAttribute('data-lime-trend-post');
+        const visible=entry.isIntersecting && entry.intersectionRect.height>=Math.min(240,entry.boundingClientRect.height*.4);
+        if(!visible || document.hidden) {clear(entry.target);continue;}
+        if(!id || recorded.has(id) || timers.has(entry.target)) continue;
+        timers.set(entry.target,setTimeout(()=>{
+          timers.delete(entry.target);
+          if(document.hidden || !entry.target.isConnected || entry.target.getAttribute('data-lime-trend-post')!==id) return;
+          recorded.add(id);recordTrendView(id,viewerId);
+        },1500));
+      }
+    },{threshold:[0,.05,.1,.15,.2,.4,.6,.8,1]});
+    const stopTracking=observePostElements('data-lime-trend-post',element=>{
+      const id=element.getAttribute('data-lime-trend-post');
+      if(observed.has(element)&&observed.get(element)===id)return;
+      clear(element);observer.unobserve(element);observed.set(element,id);observer.observe(element);
+    },element=>{observer.unobserve(element);observed.delete(element);clear(element);});
+    const visibility=()=>{
+      if(document.hidden) for(const element of timers.keys()) clear(element);
+      else {observer.disconnect();document.querySelectorAll('[data-lime-trend-post]').forEach(element=>observer.observe(element));}
+    };
+    document.addEventListener('visibilitychange',visibility);
+    return ()=>{
+      observer.disconnect();stopTracking();
+      document.removeEventListener('visibilitychange',visibility);
+      for(const element of timers.keys()) clear(element);
+    };
+  },[enabled,viewerId]);
+}
+
+export { readTrendViews,recordTrendDeliveries,SEARCH_EXPLORE_TABS,useHiddenTrends,useInvalidateLists,useList,useListCatalog,useListFeed,useLists,useNewsStory,useProfileHighlights,useSearchExploreTab,useSearchNews,useTopicFeed,useTopics,useTrends,useTrendViews };
+export type { SearchExploreTab };
+
+// useSharedAccountLists
+// useSharedListUpdates
+/** Subscribe only while a shared list is open. No timers or notification polling. */
+function useSharedListUpdates(table:'bookmarks'|'notifications', ids:string[], enabled:boolean) {
+  const queries=useQueryClient();
+  const key=JSON.stringify(ids);
+  useEffect(()=>{
+    if(!enabled||!ids.length)return;
+    let stopped=false,generation=0;
+    const subscriptions: (()=>void)[]=[];
+    const connect=async()=>{
+      const epoch=++generation;
+      subscriptions.splice(0).forEach(close=>close());
+      await Promise.all(ids.map(async id=>{
+        try {
+          const client=await getAccountReadClient(id);
+          if(stopped||epoch!==generation)return;
+          const channel=client.channel(`shared-${table}-${id}`).on('postgres_changes',{event:'*',schema:'public',table,filter:`user_id=eq.${id}`},()=>{
+            void queries.invalidateQueries({queryKey:[table,'shared']});
+            if(table==='notifications')void queries.invalidateQueries({queryKey:['notification-unread-count',id],exact:true});
+          }).subscribe();
+          subscriptions.push(()=>{void client.removeChannel(channel);});
+        } catch { /* The list query reports missing authentication or read errors. */ }
+      }));
+    };
+    const focus=()=>{void connect();};
+    void connect();window.addEventListener('focus',focus);
+    return()=>{stopped=true;generation++;window.removeEventListener('focus',focus);subscriptions.splice(0).forEach(close=>close());};
+  },[table,key,enabled,queries]);
+}
+
+// useSharedAccountLists
+type BookmarkEntry = Awaited<ReturnType<typeof getBookmarkPage>>['entries'][number];
+function useSharedAccountIds() {
+  const { user, accounts = [] } = useAuth();
+  return user ? [...new Set([user.id, ...accounts.filter(a => !a.needsLogin).map(a => a.id)])].sort() : [];
+}
+function useSharedBookmarks(enabled: boolean) {
+  const { user } = useAuth();
+  const ids = useSharedAccountIds();
+  useSharedListUpdates('bookmarks', ids, enabled);
+  return useInfiniteQuery({
+    queryKey: ['bookmarks', 'shared', user?.id, ids],
+    enabled: enabled && !!user,
+    initialPageParam: null as MergedCursor<BookmarkEntry> | null,
+    queryFn: async ({ pageParam, signal }) => {
+      const failed=new Set<string>();let failure:unknown;
+      const page=await mergeAccountPage(ids, pageParam, async (id, offset) => {
+        try{
+          const client = id===user!.id?supabase:await getAccountReadClient(id);
+          const result = await getBookmarkPage(id, offset, 20, { client, userId: id, signal });
+          return { items: result.entries, next: result.next };
+        }catch(error){signal.throwIfAborted();failed.add(id);failure=error;return {items:[],next:undefined};}
+      }, (a,b) => Date.parse(b.savedAt)-Date.parse(a.savedAt) || b.bookmarkId.localeCompare(a.bookmarkId), entry => entry.post.id, 20, signal);
+      if(ids.length&&failed.size===ids.length)throw failure;
+      return {...page,unavailableAccounts:[...failed]};
+    },
+    getNextPageParam: page => page.next,
+    retry: false,
+  });
+}
+function useSharedNotifications(enabled: boolean) {
+  const { user } = useAuth();
+  const ids = useSharedAccountIds();
+  useSharedListUpdates('notifications', ids, enabled);
+  return useInfiniteQuery({
+    queryKey: ['notifications', 'shared', user?.id, ids],
+    enabled: enabled && !!user,
+    initialPageParam: null as MergedCursor<NotificationRow> | null,
+    queryFn: ({ pageParam, signal }) => mergeAccountPage(ids, pageParam, async (id, pageNumber) => {
+      const client = await getAccountReadClient(id);
+      const items = await getNotifications(id, pageNumber, { client, userId: id, signal });
+      return { items, next: items.length === 50 ? pageNumber + 1 : undefined };
+    }, (a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id), row => `${row.user_id}:${row.id}`, 50, signal),
+    getNextPageParam: page => page.next,
+    retry: false,
+  });
+}
+
+type Opened = ReturnType<typeof openOfflineBookmarks>;
+function useSharedOfflineBookmarks(enabled: boolean) {
+  const ids = useSharedAccountIds();
+  const key = enabled ? JSON.stringify(ids) : '';
+  const [state, setState] = useState<{key:string; snapshots:Opened[]; error:boolean}>({key:'',snapshots:[],error:false});
+  useEffect(() => {
+    if (!key) return;
+    let alive = true;
+    const opened: Opened[] = [];
+    void Promise.all(ids.map(id => readOfflineBookmarks(id))).then(values => {
+      if (!alive) return;
+      for (const value of values) if (value) opened.push(openOfflineBookmarks(value));
+      setState({key,snapshots:opened,error:false});
+    }).catch(() => { if(alive)setState({key,snapshots:[],error:true}); });
+    return () => { alive=false; opened.forEach(snapshot=>snapshot.release()); };
+  }, [key]);
+  const snapshots = state.key === key ? state.snapshots : [];
+  const posts = [...new Map(snapshots.flatMap(s=>s.posts).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id)).map(p=>[p.id,p])).values()];
+  const context = snapshots.length ? {
+    bookmarkIds:posts.map(p=>p.id),
+    emojis:[...new Map(snapshots.flatMap(s=>s.emojis).map(e=>[e.id,e])).values()],
+    media:new Map(snapshots.flatMap(s=>[...s.media])),
+    spaces:Object.assign({},...snapshots.map(s=>s.spaces)),
+    linkPreviews:Object.assign({},...snapshots.map(s=>s.linkPreviews)),
+  } : null;
+  return {posts,context,checking:enabled&&state.key!==key,error:enabled&&state.key===key&&state.error};
+}
+
+// useOfflineBookmarks
+function useOfflineBookmarks(userId?:string) {
+  const [pwa,setPwa]=useState(isInstalledPwa);
+  const [online,setOnline]=useState(navigator.onLine);
+  const [saved,setSaved]=useState<ReturnType<typeof openOfflineBookmarks>|null>(null);
+  const [checking,setChecking]=useState(true);
+  const [busy,setBusy]=useState(false);
+  const [progress,setProgress]=useState('');
+  const owner=useRef(userId);owner.current=userId;
+  const mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  useEffect(()=>{
+    const update=()=>{setOnline(navigator.onLine);setPwa(isInstalledPwa());};
+    const display=window.matchMedia('(display-mode: standalone)');
+    window.addEventListener('online',update);window.addEventListener('offline',update);display.addEventListener?.('change',update);
+    return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);display.removeEventListener?.('change',update);};
+  },[]);
+  useEffect(()=>{
+    let live=true,opened:ReturnType<typeof openOfflineBookmarks>|null=null;
+    setSaved(null);setChecking(!!userId);setBusy(false);setProgress('');
+    if(userId)void readOfflineBookmarks(userId,!online).then(value=>{
+      if(!live)return;if(value)opened=openOfflineBookmarks(value);setSaved(opened);
+    }).catch(()=>{if(live)toast.error('オフライン保存データを読み込めませんでした');}).finally(()=>{if(live)setChecking(false);});
+    return()=>{live=false;opened?.release();};
+  },[pwa,userId,online]);
+  // New downloads are owned by this mounted account; never publish a previous
+  // account's snapshot into the next account's page.
+  const visibleSaved=saved?.userId===userId?saved:null;
+  const current=(id:string)=>mounted.current&&owner.current===id;
+  const toggle=async()=>{
+    if(!pwa||!userId||busy||checking)return;
+    const id=userId;setBusy(true);
+    try{
+      if(visibleSaved){
+        await deleteOfflineBookmarks(id);
+        if(current(id)){visibleSaved.release();setSaved(null);toast.success('オフライン保存データを削除しました');}
+      }else{
+        if(!navigator.onLine)throw new Error('オンラインでブックマークを保存してください');
+        await navigator.storage?.persist?.().catch(()=>false);
+        const posts=[];
+        for(let offset=0;;){
+          const page=await getBookmarkPage(id,offset);
+          if(!current(id))return;
+          posts.push(...page.posts);setProgress(`${posts.length}件取得中`);
+          if(page.next===undefined)break;offset=page.next;
+        }
+        const unique=[...new Map(posts.map(post=>[post.id,post])).values()];
+        const contents:string[]=[],nativeContents:string[]=[];
+        const visit=(post:typeof unique[number])=>{contents.push(post.content);if(post.source!=='bluesky'&&!post.id.startsWith('bsky:'))nativeContents.push(post.content);if(post.parentPost)visit(post.parentPost);};unique.forEach(visit);
+        const names=new Set(contents.flatMap(text=>[...splitStickers(text).flatMap(part=>part.name?[part.name]:[]),...[...text.matchAll(/:([\w-]+):/g)].map(match=>match[1])]));
+        let emojis:CustomSticker[]=[];
+        if(names.size){const {data,error}=await supabase.from('custom_emojis').select('*');if(error)throw error;emojis=(data??[]).filter(emoji=>names.has(emoji.name));}
+        const spaces:Record<string,OfflineSpaceCard|null>={};
+        for(const spaceId of new Set(contents.flatMap(text=>{const link=spaceLinkIn(text);return link?[link.id]:[];})))spaces[spaceId]=await spaceRpc<OfflineSpaceCard|null>('get_space_card',{p_space_id:spaceId});
+        const linkPreviews:Record<string,LinkPreview|null>={};
+        const linkUrls=[...new Set(nativeContents.flatMap(text=>{const url=singlePreviewUrl(text);return url?[url]:[];}))];
+        for(let start=0;start<linkUrls.length;start+=4)await Promise.all(linkUrls.slice(start,start+4).map(async url=>{linkPreviews[url]=await fetchLinkPreview(url);}));
+        const urls=[...new Set([...bookmarkAssetUrls([...unique,...Object.values(spaces).filter(Boolean),...Object.values(linkPreviews).filter(Boolean)] as typeof unique),...emojis.flatMap(emoji=>{const url=stickerUrl(emoji);return url?[url]:[];})])];
+        const assets=await downloadBookmarkAssets(urls,(done,total)=>{if(current(id))setProgress(`画像 ${done}/${total}`);});
+        if(!current(id))return;
+        if(!navigator.onLine)throw new Error('通信が切れたため保存できませんでした。もう一度お試しください');
+        const value={userId:id,savedAt:new Date().toISOString(),posts:unique,emojis,spaces,linkPreviews,assets};
+        await writeOfflineBookmarks(value);
+        void navigator.storage?.persist?.().catch(()=>false);
+        if(current(id)){setSaved(openOfflineBookmarks({...value,assets:[]}));toast.success(`${unique.length}件のブックマークをオフラインに保存しました`);}
+      }
+    }catch(error){if(current(id))toast.error(error instanceof Error?error.message:'オフライン保存に失敗しました');}
+    finally{if(current(id)){setBusy(false);setProgress('');}}
+  };
+  // Release object URLs allocated by a save action as well as those from a read.
+  useEffect(()=>()=>saved?.release(),[saved]);
+  return {pwa,online,saved:visibleSaved,checking,busy,progress,toggle};
+}
+
+export { useOfflineBookmarks,useSharedBookmarks,useSharedNotifications,useSharedOfflineBookmarks };

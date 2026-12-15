@@ -1,4 +1,4 @@
-import { secretMatches, boundedBody } from '../_shared/security.ts';
+import { boundedBody,secretMatches } from '../_shared/security.ts';
 type NotificationRecord = {
   id: string;
   is_read?: boolean;
@@ -146,7 +146,7 @@ const hkdf = async (salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, length:
   return output.slice(0, length);
 };
 
-export const getNotificationTitle = (record: NotificationRecord) => {
+ const getNotificationTitle = (record: NotificationRecord) => {
   const actorName = record.actor_name || 'ユーザー';
 
   if (record.type === 'dm'||record.type === 'dm_request') return actorName;
@@ -163,7 +163,7 @@ export const getNotificationTitle = (record: NotificationRecord) => {
   return `${actorName}さんからの${labels[record.type??'']??'通知'}`;
 };
 
-export const getNotificationBody = (record: NotificationRecord) => {
+ const getNotificationBody = (record: NotificationRecord) => {
   if (record.content_preview) return record.content_preview;
   if(record.type==='dm_request')return 'メッセージリクエストが届きました';
   if(record.type==='dm')return 'メッセージが届きました';
@@ -180,7 +180,7 @@ export const getNotificationBody = (record: NotificationRecord) => {
   return labels[record.type??'']??'新しい通知があります';
 };
 
-export const getNotificationUrl = (appOrigin: string, record: NotificationRecord) => {
+ const getNotificationUrl = (appOrigin: string, record: NotificationRecord) => {
   const path = (record.type==='dm'||record.type==='dm_request') && record.conversation_id ? `/RaimuNoteSNS.github.io/messages/${record.conversation_id}` : record.external_post_id
     ? `/RaimuNoteSNS.github.io/post/${encodeURIComponent(record.external_post_id)}`
     : record.comment_id
@@ -440,7 +440,7 @@ const sendWebPush = async ({
   }
 };
 
-export const handlePush = async (req: Request) => {
+ const handlePush = async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }

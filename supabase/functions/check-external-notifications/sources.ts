@@ -1,5 +1,5 @@
 export type ExternalTarget={id:string;provider:'bluesky'|'misskey';external_actor:string;created_at:string;external_cursor?:{seen?:string[]}|null};
-export type ExternalEvent={id:string;created_at:string;name:string;avatar:string;content:string;images:string[]};
+ type ExternalEvent={id:string;created_at:string;name:string;avatar:string;content:string;images:string[]};
 async function json(url:string,body?:unknown){
  const response=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw new Error(`Provider HTTP ${response.status}`);return response.json();

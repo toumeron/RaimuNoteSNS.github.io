@@ -1,4 +1,4 @@
-import { authenticate } from "./../_shared/security.ts";
+import { authenticate } from "../_shared/security.ts";
 
 // cors
 // supabase/functions/_shared/cors.ts
@@ -18,5 +18,3 @@ Deno.serve(async (req: Request) => {
   if (actor instanceof Response) return actor;
   return Response.json({error: 'Use the membership-checked space-token endpoint'}, {status: 410, headers: {...corsHeaders, 'Cache-Control': 'no-store'}});
 });
-
-export { corsHeaders };

@@ -1,8 +1,8 @@
 import { getGemmaResource } from "@/lib/localGemmaConfig";
 // This alias isolates ORT 1.24.3 from the image models' older ORT dependency.
 // The pinned Gemma graph requires uint8 GatherBlockQuantized zero-point support.
-import {pipeline,TextStreamer,env,type TextGenerationPipeline} from '@huggingface/transformers-gemma';
-import {GEMMA_CACHE,GEMMA_REPOSITORY,GEMMA_REVISION,GEMMA_RUNTIME,gemmaChatMessages,type LocalGemmaMessage} from './localGemmaConfig';
+import { env,pipeline,TextStreamer,type TextGenerationPipeline } from '@huggingface/transformers-gemma';
+import { GEMMA_CACHE,GEMMA_REPOSITORY,GEMMA_REVISION,GEMMA_RUNTIME,gemmaChatMessages,type LocalGemmaMessage } from './localGemmaConfig';
 // A dedicated worker keeps WASM inference off the UI thread. Model resources
 // must already be in the dedicated cache. No remote inference or tools exist.
 env.allowLocalModels=true;env.allowRemoteModels=false;env.useBrowserCache=false;env.useFSCache=false;env.useCustomCache=true;

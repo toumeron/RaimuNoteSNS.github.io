@@ -74,13 +74,5 @@ async function handleMarketData(request:Request):Promise<Response>{
  }catch(error){console.warn('Market data read failed',error instanceof Error?error.message:'Unknown');return Response.json({error:'Market data unavailable',reason:error instanceof Error&&/^Market HTTP \d{3}$/.test(error.message)?error.message:undefined},{status:502,headers:{...headers,'Cache-Control':'no-store'}});}
 }
 
-export { handleMarketData };
-export { matchMarketAsset };
-export { suggestMarketAssets };
-export { parseMarketChart };
-export { MARKET_RANGES };
-export type { MarketRange };
-export type { MarketAsset };
-export { MARKET_ASSETS };
-export type { MarketPoint };
-export type { MarketQuote };
+export { handleMarketData,MARKET_ASSETS,MARKET_RANGES,matchMarketAsset,suggestMarketAssets };
+export type { MarketAsset,MarketPoint,MarketQuote,MarketRange };

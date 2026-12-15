@@ -1,337 +1,39 @@
-import { secretMatches, boundedBody } from '../_shared/security.ts';
-const BACKUP_TABLES = [
-  "active_bot_users",
-  "chat_sessions",
-  "comment_likes",
-  "comment_reactions",
-  "comments",
-  "custom_emojis",
-  "follows",
-  "likes",
-  "mentions",
-  "lime_drops",
-  "news_summaries",
-  "notifications",
-  "post_reactions",
-  "posts",
-  "profiles",
-  "push_subscriptions",
-] as const;
-
-const CRITICAL_TABLES = [
-  "profiles",
-  "posts",
-  "comments",
-  "likes",
-  "comment_likes",
-  "post_reactions",
-  "comment_reactions",
-  "follows",
-  "mentions",
-  "notifications",
-  "push_subscriptions",
-] as const;
-
-const SECONDARY_TABLES = [
-  "active_bot_users",
-  "chat_sessions",
-  "custom_emojis",
-  "lime_drops",
-  "news_summaries",
-] as const;
-
-const allowedTables = new Set<string>(BACKUP_TABLES);
-
-type BackupRequest = {
-  table?: string;
-  tables?: string[];
-  mode?: "posts" | "critical" | "secondary" | "all";
-};
-
-const env = (name: string) => {
-  const value = Deno.env.get(name);
-  if (!value) throw new Error(`Missing env: ${name}`);
-  return value;
-};
-
-const supabaseUrl = env("SUPABASE_URL").replace(/\/+$/, "");
-const supabaseServiceRoleKey = env("SUPABASE_SERVICE_ROLE_KEY");
-const firebaseStorageBucket = env("BACKUP_FIREBASE_STORAGE_BUCKET");
-const googleClientEmail = env("BACKUP_GOOGLE_CLIENT_EMAIL");
-const googlePrivateKey = env("BACKUP_GOOGLE_PRIVATE_KEY").replace(/\\n/g, "\n");
-const prefix = (Deno.env.get("BACKUP_STORAGE_PREFIX") ?? "supabase-backups")
-  .replace(/^\/+|\/+$/g, "");
-
-const jsonResponse = (body: unknown, status = 200) =>
-  Response.json(body, {
-    status,
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
-
-const selectTables = (payload: BackupRequest) => {
-  if (payload.table) return [payload.table];
-  if (payload.tables?.length) return payload.tables;
-
-  if (payload.mode === "posts") return ["posts"];
-  if (payload.mode === "critical") return [...CRITICAL_TABLES];
-  if (payload.mode === "secondary") return [...SECONDARY_TABLES];
-  if (payload.mode === "all") return [...BACKUP_TABLES];
-
-  return ["posts"];
-};
-
-const encoder = new TextEncoder();
-
-const base64UrlEncode = (value: string | ArrayBuffer) => {
-  const bytes = typeof value === "string"
-    ? encoder.encode(value)
-    : new Uint8Array(value);
-  let binary = "";
-
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
+import {boundedBody,secretMatches} from '../_shared/security.ts';
+const encode=new TextEncoder();
+const headers={'Cache-Control':'no-store'};
+const hex=(buffer:ArrayBuffer)=>[...new Uint8Array(buffer)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+// The backup destination is the administrator's Mac. This endpoint only signs
+// reads of existing project media; it never uploads a backup to another service.
+export async function handleLocalMediaBackup(request:Request):Promise<Response>{
+ if(request.method!=='POST')return Response.json({error:'Method not allowed'},{status:405,headers});
+ const secret=Deno.env.get('BACKUP_CRON_SECRET');
+ if(!secret||secret.length<24||!await secretMatches(request.headers.get('x-backup-secret'),secret))return Response.json({error:'Unauthorized'},{status:401,headers});
+ let body:{action?:string;offset?:number};
+ try{body=JSON.parse(await boundedBody(request,1024));}catch{return Response.json({error:'Invalid request'},{status:400,headers});}
+ if(body.action!=='local-media'||body.offset!=null&&(!Number.isSafeInteger(body.offset)||body.offset<0))return Response.json({error:'Only local backup reads are supported'},{status:400,headers});
+ try{
+  const url=Deno.env.get('SUPABASE_URL')!,key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const response=await fetch(url+'/rest/v1/rpc/project_backup_snapshot',{method:'POST',headers:{apikey:key,Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(60000)});
+  if(!response.ok)throw new Error('Snapshot unavailable');
+  const snapshot=await response.json(),refs=new Set<string>();
+  const find=(value:unknown)=>{if(typeof value==='string'&&value.startsWith('cloudinary:'))refs.add(value.slice(11));else if(Array.isArray(value))value.forEach(find);else if(value&&typeof value==='object')Object.values(value).forEach(find);};
+  for(const table of snapshot.tables??[])if(table.schema==='public')find(table.rows);
+  const all=[...refs].sort(),offset=body.offset??0,page=all.slice(offset,offset+40);
+  const assets:Record<string,unknown>[]=[],errors:Record<string,string>[]=[];
+  const cloud=Deno.env.get('CLOUDINARY_CLOUD_NAME'),apiKey=Deno.env.get('CLOUDINARY_API_KEY'),apiSecret=Deno.env.get('CLOUDINARY_API_SECRET');
+  if(page.length&&(!cloud||!apiKey||!apiSecret))throw new Error('Media signing unavailable');
+  for(const ref of page){
+   const publicId=ref.replace(/\.(png|jpg|jpeg|webp|gif|avif)$/i,'');
+   if(!/^[a-zA-Z0-9_./-]{1,1024}$/.test(publicId)){errors.push({ref,error:'Invalid media reference'});continue;}
+   const metadata=await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud!)}/resources/image/authenticated/${encodeURIComponent(publicId)}`,{headers:{Authorization:'Basic '+btoa(apiKey+':'+apiSecret)},signal:AbortSignal.timeout(20000)});
+   if(!metadata.ok){errors.push({ref,error:`Media lookup failed (${metadata.status})`});continue;}
+   const asset=await metadata.json();if(asset.public_id!==publicId||!asset.format){errors.push({ref,error:'Media identity mismatch'});continue;}
+   const now=Math.floor(Date.now()/1000),params={public_id:publicId,format:String(asset.format),type:'authenticated',timestamp:String(now),expires_at:String(now+3600),attachment:'false'};
+   const signature=hex(await crypto.subtle.digest('SHA-1',encode.encode(Object.entries(params).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${k}=${v}`).join('&')+apiSecret)));
+   assets.push({ref,publicId,version:asset.version,format:asset.format,bytes:asset.bytes,url:`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud!)}/image/download?${new URLSearchParams({...params,api_key:apiKey!,signature})}`});
   }
+  return Response.json({format:'limenote-local-media-v1',assets,errors,total:all.length,next:offset+page.length<all.length?offset+page.length:null},{headers});
+ }catch{return Response.json({error:'Local media backup read failed'},{status:500,headers});}
+}
 
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
-};
-
-const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy.buffer as ArrayBuffer;
-};
-
-const importGooglePrivateKey = async () => {
-  const pemBody = googlePrivateKey
-    .replace("-----BEGIN PRIVATE KEY-----", "")
-    .replace("-----END PRIVATE KEY-----", "")
-    .replace(/\s/g, "");
-  const binary = atob(pemBody);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-
-  return crypto.subtle.importKey(
-    "pkcs8",
-    toArrayBuffer(bytes),
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-};
-
-let cachedAccessToken: { token: string; expiresAt: number } | undefined;
-
-const getGoogleAccessToken = async () => {
-  const now = Math.floor(Date.now() / 1000);
-
-  if (cachedAccessToken && cachedAccessToken.expiresAt - 60 > now) {
-    return cachedAccessToken.token;
-  }
-
-  const header = base64UrlEncode(JSON.stringify({
-    alg: "RS256",
-    typ: "JWT",
-  }));
-  const claim = base64UrlEncode(JSON.stringify({
-    iss: googleClientEmail,
-    scope: "https://www.googleapis.com/auth/devstorage.read_write",
-    aud: "https://oauth2.googleapis.com/token",
-    iat: now,
-    exp: now + 3600,
-  }));
-  const unsignedJwt = `${header}.${claim}`;
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    await importGooglePrivateKey(),
-    encoder.encode(unsignedJwt),
-  );
-  const assertion = `${unsignedJwt}.${base64UrlEncode(signature)}`;
-
-  const response = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion,
-    }),
-  });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`Google token request failed: ${response.status} ${detail}`);
-  }
-
-  const data = await response.json() as {
-    access_token: string;
-    expires_in: number;
-  };
-  cachedAccessToken = {
-    token: data.access_token,
-    expiresAt: now + data.expires_in,
-  };
-
-  return data.access_token;
-};
-
-const gzip = async (text: string) => {
-  const stream = new Blob([text])
-    .stream()
-    .pipeThrough(new CompressionStream("gzip"));
-
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-};
-
-const uploadJsonGzip = async (key: string, value: unknown) => {
-  const body = await gzip(JSON.stringify(value));
-  const token = await getGoogleAccessToken();
-  const url = new URL(
-    `https://storage.googleapis.com/upload/storage/v1/b/${
-      encodeURIComponent(firebaseStorageBucket)
-    }/o`,
-  );
-  url.searchParams.set("uploadType", "media");
-  url.searchParams.set("name", key);
-
-  const response = await fetch(url, {
-    method: "POST",
-    body,
-    headers: {
-      "Authorization": `Bearer ${token}`,
-      "Content-Encoding": "gzip",
-      "Content-Type": "application/json",
-    },
-  });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`Upload failed: ${response.status} ${detail}`);
-  }
-};
-
-const fetchTablePage = async (table: string, from: number, limit: number) => {
-  const url = new URL(`${supabaseUrl}/rest/v1/${table}`);
-  url.searchParams.set("select", "*");
-  url.searchParams.set("offset", String(from));
-  url.searchParams.set("limit", String(limit));
-
-  const response = await fetch(url, {
-    headers: {
-      "apikey": supabaseServiceRoleKey,
-      "Authorization": `Bearer ${supabaseServiceRoleKey}`,
-    },
-  });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`${table}: ${response.status} ${detail}`);
-  }
-
-  return await response.json() as unknown[];
-};
-
-const backupTable = async (table: string, startedAt: Date) => {
-  if (!allowedTables.has(table)) {
-    throw new Error(`Table is not allowlisted: ${table}`);
-  }
-
-  const rows: unknown[] = [];
-  const pageSize = Number(Deno.env.get("BACKUP_PAGE_SIZE") ?? "1000");
-  let from = 0;
-
-  while (true) {
-    const data = await fetchTablePage(table, from, pageSize);
-    if (!data.length) break;
-
-    rows.push(...data);
-    if (data.length < pageSize) break;
-    from += pageSize;
-  }
-
-  const iso = startedAt.toISOString();
-  const date = iso.slice(0, 10);
-  const hour = iso.slice(11, 13);
-  const stamp = iso.replace(/[:.]/g, "-");
-  const key = `${prefix}/${table}/${date}/${hour}/${stamp}.json.gz`;
-
-  await uploadJsonGzip(key, {
-    table,
-    backed_up_at: iso,
-    row_count: rows.length,
-    rows,
-  });
-
-  return {
-    table,
-    row_count: rows.length,
-    key,
-  };
-};
-
-Deno.serve(async (req) => {
-  try {
-    if (req.method !== "POST") {
-      return jsonResponse({ error: "method not allowed" }, 405);
-    }
-
-    const expectedSecret = env("BACKUP_CRON_SECRET");
-    const actualSecret = req.headers.get("x-backup-secret");
-
-    if (!await secretMatches(actualSecret, expectedSecret)) {
-      return jsonResponse({ error: "unauthorized" }, 401);
-    }
-
-    let payload: BackupRequest;
-    try { payload = JSON.parse((await boundedBody(req,8192))||'{}'); }
-    catch { return jsonResponse({error:'Invalid or oversized request'},400); }
-    const tables = selectTables(payload);
-    const invalidTable = tables.find((table) => !allowedTables.has(table));
-
-    if (invalidTable) {
-      return jsonResponse({ error: `table not allowed: ${invalidTable}` }, 400);
-    }
-
-    const startedAt = new Date();
-    const results = [];
-
-    for (const table of tables) {
-      results.push(await backupTable(table, startedAt));
-    }
-
-    const manifestKey = `${prefix}/manifests/${startedAt
-      .toISOString()
-      .slice(0, 10)}/${startedAt
-      .toISOString()
-      .replace(/[:.]/g, "-")}.json.gz`;
-
-    await uploadJsonGzip(manifestKey, {
-      backed_up_at: startedAt.toISOString(),
-      requested: payload,
-      results,
-    });
-
-    return jsonResponse({
-      ok: true,
-      backed_up_at: startedAt.toISOString(),
-      manifest_key: manifestKey,
-      results,
-    });
-  } catch (error) {
-    return jsonResponse(
-      {
-        ok: false,
-        error: "Backup failed",
-      },
-      500,
-    );
-  }
-});
+if(import.meta.main)Deno.serve(handleLocalMediaBackup);

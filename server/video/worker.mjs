@@ -1,10 +1,10 @@
-import { Input, BufferSource, ALL_FORMATS } from "mediabunny";
 import { AwsClient } from "aws4fetch";
+import { ALL_FORMATS,BufferSource,Input } from "mediabunny";
 
 // worker.mjs
-export const MAX_BYTES=36*1024*1024;
+ const MAX_BYTES=36*1024*1024;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export async function inspectVideo(bytes){
+ async function inspectVideo(bytes){
  const input=new Input({source:new BufferSource(bytes),formats:ALL_FORMATS});
  try{const track=await input.getPrimaryVideoTrack();const duration=await input.computeDuration();
   if(!track||!Number.isFinite(duration)||duration<=0||duration>90)throw new Error('動画は90秒以内にしてください');
@@ -21,7 +21,7 @@ async function boundedBytes(request){
  try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_BYTES+160000)throw new Error('動画のサイズが大きすぎます');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return bytes;
 }
-export function createVideoWorker({getStorage=storage,inspect=inspectVideo,transport=fetch}={}){
+ function createVideoWorker({getStorage=storage,inspect=inspectVideo,transport=fetch}={}){
  return {async fetch(request,env){
   const origin=request.headers.get('Origin'),allowed=(env.ALLOWED_ORIGINS||'').split(',');
   const cors={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...(origin&&allowed.includes(origin)?{'Access-Control-Allow-Origin':origin,Vary:'Origin'}:{})};
@@ -71,6 +71,11 @@ export function createVideoWorker({getStorage=storage,inspect=inspectVideo,trans
    }
    if(request.method==='POST'&&uuid.test(id||'')&&parts.length===2){
     const existing=await readPost(id);if(existing)return reply({error:'既存の投稿にはアップロードできません'},409);
+    const budget=await transport(`${env.SUPABASE_URL}/rest/v1/rpc/reserve_video_upload`,{method:'POST',headers:{apikey:env.SUPABASE_ANON_KEY,Authorization:authorization,'Content-Type':'application/json'},body:'{}',redirect:'error',cache:'no-store'}).catch(()=>null);
+    if(!budget?.ok)return reply({error:'アップロード制限を確認できません'},503);
+    const permitted=await budget.json().catch(()=>null);
+    if(permitted===false)return reply({error:'動画のアップロード上限に達しました。時間をおいて再試行してください'},429);
+    if(permitted!==true)return reply({error:'アップロード制限を確認できません'},503);
     const bytes=await boundedBytes(request);
     let videoBytes=bytes,poster;
     if(request.headers.get('Content-Type')?.startsWith('multipart/form-data')){const form=await new Response(bytes,{headers:{'Content-Type':request.headers.get('Content-Type')}}).formData();const file=form.get('video'),image=form.get('poster');if(!(file instanceof Blob))return reply({error:'動画がありません'},400);videoBytes=new Uint8Array(await file.arrayBuffer());if(image instanceof Blob&&image.size<=150000){const raw=new Uint8Array(await image.arrayBuffer());if(raw[0]===255&&raw[1]===216&&raw[2]===255)poster=raw;}}

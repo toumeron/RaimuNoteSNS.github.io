@@ -1,4 +1,4 @@
-import { Unzip, UnzipInflate } from "fflate";
+import { Unzip,UnzipInflate } from "fflate";
 
 // documentText.worker
 self.onmessage=async(event:MessageEvent<{bytes:ArrayBuffer;kind:'pdf'|'docx';maxChars:number}>)=>{
@@ -37,7 +37,7 @@ self.onmessage=async(event:MessageEvent<{bytes:ArrayBuffer;kind:'pdf'|'docx';max
 /** Count streamed, actually inflated bytes before handing a DOCX to Mammoth.
  * Never trust ZIP size fields: a small attachment can expand into a zip bomb.
  */
-export function validateDocxArchive(bytes:Uint8Array,maxBytes=64*1024*1024,maxEntries=512):void {
+ function validateDocxArchive(bytes:Uint8Array,maxBytes=64*1024*1024,maxEntries=512):void {
   let total=0,entries=0,finished=0,failure:Error|undefined;
   const names=new Set<string>();
   const unzip=new Unzip(file=>{

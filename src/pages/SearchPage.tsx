@@ -1,50 +1,33 @@
-import {useSearchFollowing} from "@/hooks/useFeed";
-import {useSearchTermSuggestions} from "@/hooks/useFeed";
-import {rememberSearchAccount} from "@/lib/utils";
-import {rankAccountSearch,followedAccountMatcher} from "@/lib/utils";
 import { completeSavedPosts } from "@/api/external-posts";
-import { SearchPostRow } from "@/components/search/SearchExploreContent";
-import { searchTwitterResults } from "@/api/search-news";
-import { ProviderVerificationBadge } from "@/components/ui/avatar";
-import { StockMarketCard, StockSuggestion } from "@/components/search/SearchExploreContent";
-import { matchMarketAsset, suggestMarketAssets, type MarketAsset } from "@/api/search-news";
-import { searchPageUrl, hasAttachedPostVideo } from "@/lib/utils";
-import { displayUsername } from "@/lib/utils";
-import { PrivateMediaImage } from "@/components/ui/avatar";
-import { searchProviderBatch } from "@/api/search-news";
-import { PostVideoThumbnail } from "@/components/video/PostVideoPlayer";
-import { twitterSearchQuery } from "@/api/search-news";
-import {normalizeTimelineBlueskyPost} from "@/lib/utils";
-import {searchX,searchXPage,xPostId} from '@/lib/fxTwitter';
-import { searchProfileUser } from "@/api/users";
-import { PrivateAccountBadge } from "@/components/ui/avatar";
-import {searchMisskey,searchMisskeyPostPage,misskeyEnabled} from '@/lib/misskey';
-import { openMediaViewer } from "@/lib/mediaThumbnail";
-import { useAuth } from '@/hooks/useAuth';
 import { getRecommendationPreferences } from '@/api/recommendations';
-import {useQuery} from '@tanstack/react-query';
+import { matchMarketAsset,searchProviderBatch,searchTwitterResults,suggestMarketAssets,twitterSearchQuery,type MarketAsset } from "@/api/search-news";
+import { searchProfileUser } from "@/api/users";
+import { PrivateAccountBadge,PrivateMediaImage,ProviderVerificationBadge } from "@/components/avatar";
+import { Tabs,TabsList,TabsTrigger } from "@/components/button";
+import { useDesktopLayout } from "@/components/DesktopLayoutContext";
+import { PostCard } from '@/components/PostCard';
+import { PostCardSkeleton } from "@/components/PostPoll";
+import { PostVideoThumbnail } from "@/components/PostVideoPlayer";
+import { SearchExploreContent,SearchExploreTabs,SearchPostRow,SearchTabIndicator,StockMarketCard,StockSuggestion,UserCard } from "@/components/SearchExploreContent";
+import { useAuth } from '@/hooks/useAuth';
+import { useSearchExploreTab,useSearchFollowing,useSearchNews,useSearchTermSuggestions,useTrends } from "@/hooks/useFeed";
+import { fetchBlueskyTopicPosts,searchBluesky,searchExternalUsers } from '@/lib/bluesky';
+import { misskeyEnabled,searchMisskey,searchMisskeyPostPage,searchX } from "@/lib/externalAccounts";
+import { openMediaViewer } from "@/lib/mediaThumbnail";
 import type { RecommendationPreferences } from '@/lib/recommendations';
-import { useTrends } from "@/hooks/useTopics";
-import { useDesktopLayout } from "@/components/layout/DesktopLayoutContext";
-import { SearchExploreContent } from '@/components/search/SearchExploreContent';
-import { SearchExploreTabs } from "@/components/search/SearchExploreContent";
-import { SearchTabIndicator } from "@/components/search/SearchExploreContent";
-import { useSearchExploreTab } from "@/hooks/useTopics";
-import { useSearchNews } from "@/hooks/useTopics";
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  Search, X, Clock, Loader2, Play, Settings,
-  AlertTriangle, ChevronLeft, ChevronRight, Heart,
-} from 'lucide-react';
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/button";
-import { PostCardSkeleton } from "@/components/feed/PostPoll";
-import { PostCard } from '@/components/feed/PostCard';
-import { UserCard } from "@/components/search/SearchExploreContent";
 import { supabase } from '@/lib/supabase';
-import { fetchBlueskyTopicPosts, searchBluesky, searchExternalUsers } from '@/lib/bluesky';
-import type { User, PostWithAuthor } from '@/types';
-import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
+import { displayUsername,followedAccountMatcher,hasAttachedPostVideo,normalizeTimelineBlueskyPost,rankAccountSearch,rememberSearchAccount,searchPageUrl } from "@/lib/utils";
+import type { PostWithAuthor,User } from '@/types/index';
+import { useQuery } from '@tanstack/react-query';
+import {
+AlertTriangle,
+Clock,Loader2,Play,
+Search,
+Settings,
+X
+} from 'lucide-react';
+import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
+import { useLocation,useNavigate,useSearchParams } from 'react-router-dom';
 
 
 // ===========================================================================

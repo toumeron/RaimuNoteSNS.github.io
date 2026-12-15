@@ -1,12 +1,13 @@
-import { defineConfig, loadEnv } from "vite";
+import { createClient } from '@supabase/supabase-js';
 import react from "@vitejs/plugin-react-swc";
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import path from "path";
-import {createClient} from '@supabase/supabase-js';
-import {AnnictCatalog} from './supabase/functions/_shared/animeHistory';
-import {createAnimeHistoryHandler} from './supabase/functions/anime-history/handler';
-import {randomUUID} from 'node:crypto';
-import {existsSync} from 'node:fs';
+import type { PluginContext } from "rollup";
+import { defineConfig,loadEnv,type ViteDevServer } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { AnnictCatalog } from './supabase/functions/_shared/animeHistory';
+import { createAnimeHistoryHandler } from './supabase/functions/anime-history/handler';
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
@@ -42,10 +43,10 @@ export default defineConfig(({ mode }) => {
     },
   },
   plugins: [
-    {name:'lime-deployed-version',generateBundle(){this.emitFile({type:'asset',fileName:'version.json',source:JSON.stringify({buildId})});}},
+    {name:'lime-deployed-version',generateBundle(this:PluginContext){this.emitFile({type:'asset',fileName:'version.json',source:JSON.stringify({buildId})});}},
     {
       name: 'lime-anime-history-local-api',
-      configureServer(server) {
+      configureServer(server:ViteDevServer) {
         const token=loadEnv(mode,path.resolve('supabase'),'ANNICT_').ANNICT_ACCESS_TOKEN;
         const anon=env.VITE_SUPABASE_ANON_KEY;
         const limits=new Map<string,{until:number;count:number}>();
@@ -73,7 +74,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     react(),
-    {name:'recommendation-catalog-dev-ready',configureServer(server){
+    {name:'recommendation-catalog-dev-ready',configureServer(server:ViteDevServer){
       const catalog=path.resolve('public/recommendations/catalog.json');
       if(existsSync(catalog))return;
       server.watcher.add(path.dirname(catalog));

@@ -268,29 +268,5 @@ function classifyAvatarMorph(name: string) {
   };
 }
 
-export { isSupportedModelFile };
-export { inferModelFormat };
-export { zipPath };
-export { zipMime };
-export { unzipModelArchive };
-export { pickArchiveModel };
-export { createArchiveResolver };
-export type { ModelFormat };
-export type { ModelSource };
-export { MODEL_ACCEPT };
-export { MODEL_FORMAT_LABEL };
-export { BUILTIN_MODELS };
-export type { ZipEntry };
-export type { StoredModel };
-export { listModels };
-export { putModel };
-export { deleteModel };
-export { getModel };
-export { measureAvatarLuminance };
-export { nextAvatarExposure };
-export { avatarBackgroundLightness };
-export { animateAvatarLight };
-export type { AvatarLuminance };
-export { classifyAvatarMorph };
-export type { AvatarVowel };
-export type { AvatarEmotion };
+export { animateAvatarLight,avatarBackgroundLightness,BUILTIN_MODELS,classifyAvatarMorph,createArchiveResolver,deleteModel,getModel,inferModelFormat,isSupportedModelFile,listModels,measureAvatarLuminance,MODEL_ACCEPT,MODEL_FORMAT_LABEL,nextAvatarExposure,pickArchiveModel,putModel,unzipModelArchive,zipMime };
+export type { ModelSource,StoredModel,ZipEntry };

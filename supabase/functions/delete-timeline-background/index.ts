@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { boundedBody, quota } from '../_shared/security.ts';
+import { boundedBody,quota } from '../_shared/security.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -65,7 +65,7 @@ async function destroyCloudinaryImage(publicId: string) {
   return payload;
 }
 
-export async function handleDeleteBackground(req: Request): Promise<Response> {
+ async function handleDeleteBackground(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }

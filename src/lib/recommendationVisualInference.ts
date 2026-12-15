@@ -1,35 +1,8 @@
-import { type PostWithAuthor } from "@/types/index";
+import { isDeferredPrivateMedia,resolvePrivateMediaUrl,retainPrivateMediaUrl } from "@/lib/privateMediaFetch";
 import { type TopicId } from "@/lib/recommendations";
-import { classifyRecommendationVisual, readVisualCache, writeVisualCache, recommendationImageIdentity, type RecommendationVisual } from "@/lib/recommendationVisual";
-import { isDeferredPrivateMedia, resolvePrivateMediaUrl, retainPrivateMediaUrl } from "@/lib/privateMediaFetch";
+import { classifyRecommendationVisual,readVisualCache,recommendationImageIdentity,writeVisualCache,type RecommendationVisual } from "@/lib/recommendationVisual";
 import { isInstalledPwa } from "@/lib/utils";
-
-// recommendationVisualQueue
-/** Fetch a few images concurrently, but keep the model and decoded pixels serial. */
-function createRecommendationVisualQueue<Context,Input,Prepared,Output>(options:{
- load:()=>Promise<Context>;
- prepare:(input:Input)=>Promise<Prepared>;
- infer:(context:Context,prepared:Prepared,input:Input)=>Promise<Output>;
- capacity?:number;
-}){
- const capacity=options.capacity??3;
- let active=0,tail:Promise<unknown>=Promise.resolve();
- const waiting:Array<()=>void>=[];
- const acquire=()=>new Promise<void>(resolve=>{
-  const start=()=>{active++;resolve();};
-  if(active<capacity)start();else waiting.push(start);
- });
- return async(input:Input):Promise<Output>=>{
-  await acquire();
-  try{
-   // Model initialization and image/PDS reads do not depend on each other.
-   const [context,prepared]=await Promise.all([options.load(),options.prepare(input)]);
-   const result=tail.then(()=>options.infer(context,prepared,input));
-   tail=result.catch(()=>{});
-   return await result;
-  }finally{active--;waiting.shift()?.();}
- };
-}
+import { type PostWithAuthor } from "@/types/index";
 
 // recommendationImageInput
 /** CLIP reads 224 px. Fetching multi-megabyte originals adds no useful detail. */
@@ -53,12 +26,11 @@ async function prepareRecommendationImage(raw:string,signal?:AbortSignal):Promis
 }
 
 // recommendationVisualInference
-export {classifyRecommendationVisual} from './recommendationVisual';
+export { classifyRecommendationVisual } from './recommendationVisual';
 
 let worker:Worker|undefined;
 let idleTimer:ReturnType<typeof setTimeout>|undefined;
 function idleRecommendationVisualWorker(){clearTimeout(idleTimer);if(isInstalledPwa()&&document.hidden){releaseRecommendationVisualWorker();return;}idleTimer=setTimeout(releaseRecommendationVisualWorker,120000);}
-function warmRecommendationVisualWorker(){if(typeof Worker==='undefined'||isInstalledPwa()&&document.hidden)return;visualWorker().postMessage({warm:true});idleRecommendationVisualWorker();}
 // A failed public image must not be fetched again on every scroll page.
 const unavailableUntil=new Map<string,number>();
 const FAILURE_COOLDOWN=60_000;
@@ -152,10 +124,4 @@ async function enrichRecommendationVisuals(posts:PostWithAuthor[],followed:Topic
  return rows;
 }
 
-export { idleRecommendationVisualWorker };
-export { warmRecommendationVisualWorker };
-export { releaseRecommendationVisualWorker };
-export { enrichRecommendationVisuals };
-export { createRecommendationVisualQueue };
-export { recommendationThumbnailUrl };
-export { prepareRecommendationImage };
+export { enrichRecommendationVisuals,idleRecommendationVisualWorker };

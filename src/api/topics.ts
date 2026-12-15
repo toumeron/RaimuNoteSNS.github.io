@@ -1,15 +1,13 @@
-import { clearRecommendationReserve, uniqueRecommendationPosts, type RecommendationAction, recommendationIdentity, rankTopicPosts, recommendationFingerprint, type RecommendationFeedback, scoreRecommendation, type RecommendationPreferences, isTopicId, type TopicId, type TopicPreferences, TOPICS, trendSearchVolume, type ExploreTrend } from "@/lib/recommendations";
-import { supabase } from "@/lib/supabase";
-import { type PostWithAuthor } from "@/types/index";
-import { getBalancedRecommendationPage } from "@/api/balanced-recommendations";
-import { type RecommendationCursor, getRecommendationPreferences } from "@/api/recommendations";
-import { searchXPage } from "@/lib/fxTwitter";
 import { searchPosts } from "@/api/posts";
-import { fetchBlueskyTopicPosts, discoverBlueskyTopicFeeds, fetchBlueskyTopicFeed } from "@/lib/bluesky";
-import { fetchMisskeyTopicPosts } from "@/lib/misskey";
-import { normalizeTimelineBlueskyPost } from "@/lib/utils";
+import { getRecommendationPreferences } from "@/api/recommendations";
+import { discoverBlueskyTopicFeeds,fetchBlueskyTopicFeed,fetchBlueskyTopicPosts } from "@/lib/bluesky";
+import { fetchMisskeyTopicPosts,searchXPage } from "@/lib/externalAccounts";
+import { clearRecommendationReserve,isTopicId,rankTopicPosts,recommendationFingerprint,recommendationIdentity,scoreRecommendation,TOPICS,trendSearchVolume,type ExploreTrend,type RecommendationAction,type RecommendationFeedback,type RecommendationPreferences,type TopicId,type TopicPreferences } from "@/lib/recommendations";
 import { applyCachedRecommendationVisuals } from "@/lib/recommendationVisual";
-import { EMPTY_ANIME_HISTORY, type AnimeHistoryState, type AnimeImportItem, type AnimeWork, type AnimeEpisode } from "../../supabase/functions/_shared/animeHistory";
+import { supabase } from "@/lib/supabase";
+import { normalizeTimelineBlueskyPost } from "@/lib/utils";
+import { type PostWithAuthor } from "@/types/index";
+import { EMPTY_ANIME_HISTORY,type AnimeEpisode,type AnimeHistoryState,type AnimeImportItem,type AnimeWork } from "../../supabase/functions/_shared/animeHistory";
 
 // topics
 const topicsKey=(userId:string|null|undefined)=>['topic-preferences',userId] as const;
@@ -56,9 +54,6 @@ async function learnedRecommendationScores(posts:PostWithAuthor[],preferences:Re
  } catch {if(!signal?.aborted)unavailableUntil=Date.now()+5*60*1000;return {};}
  finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
-function recordLearnedRecommendation(id:string,viewer:string|null,label:0|2) {
- recordLearnedAction(id,viewer,label===2?'like':'impression');
-}
 function recordLearnedAction(id:string,viewer:string|null,action:RecommendationAction,active=true) {
  if(!viewer)return;
  const event=exposures.get(`${viewer}:${id}`);if(!event||Date.now()-event.at>30*60*1000)return;
@@ -69,22 +64,6 @@ window.addEventListener('lime:recommendation-engagement',event=>{
  const detail=(event as CustomEvent).detail;
  if(typeof detail?.id==='string'&&typeof detail?.viewer==='string'&&['impression','like','repost','bookmark','not_interested'].includes(detail.action)&&typeof detail.active==='boolean')recordLearnedAction(detail.id,detail.viewer,detail.action,detail.active);
 });
-
-// recommendation-continuation
-/** Build a bounded reserve of verified cards instead of warming a single sparse response. */
-async function getRecommendationContinuation(cursor:RecommendationCursor,viewer:string|null,signal?:AbortSignal,onReady?:(page:Awaited<ReturnType<typeof getBalancedRecommendationPage>>)=>void,options?:{target?:number}){
- const target=Math.max(2,Math.min(20,options?.target??20)),maxReads=Math.min(10,Math.max(4,Math.ceil(target/2)));
- let page=await getBalancedRecommendationPage(cursor,viewer,signal,{pageSize:target});
- let posts=page.posts;
- onReady?.({...page,posts});
- for(let reads=1;reads<maxReads&&posts.length<target&&page.next&&!page.automaticPaused&&!page.pendingAnalysis;reads++){
-  if(signal?.aborted)throw signal.reason;
-  page=await getBalancedRecommendationPage(page.next,viewer,signal,{pageSize:Math.max(2,target-posts.length)});
-  posts=uniqueRecommendationPosts([...posts,...page.posts]);
-  onReady?.({...page,posts});
- }
- return {...page,posts};
-}
 
 // topic-feed
 type Position={native:number;nativeDone:boolean;blue:string|null;blueDone:boolean;misskey:string|null;misskeyDone:boolean;twitter?:string|null;twitterDone?:boolean};
@@ -147,23 +126,13 @@ async function getTrendRanking(): Promise<ExploreTrend[]> {
     .map((item, index) => ({...item, rank: index + 1}));
 }
 
-export { getTopicPreferences };
-export { updateTopicPreferences };
-export { topicsKey };
-export { rankingFeatures };
-export { learnedRecommendationScores };
-export { recordLearnedRecommendation };
-export { recordLearnedAction };
-export { getRecommendationContinuation };
-export { createTopicCursor };
-export { getTopicPage };
-export type { TopicCursor };
-export { getTrendRanking };
+export { createTopicCursor,getTopicPage,getTopicPreferences,getTrendRanking,learnedRecommendationScores,topicsKey,updateTopicPreferences };
+
 
 
 // watchHistory
-export {ANIME_SOURCES,animeHttps,animeArtworkUrl,parseAnimeImport,importWorkTitle,normalizeAnimeTitle,fetchAnimeArtwork,fetchAnimeYouTubeId,animeYouTubeUrl} from "../../supabase/functions/_shared/animeHistory";
-export type {AnimeHistoryEntry,AnimeHistoryState,AnimeImportItem,AnimeWork,AnimeEpisode} from "../../supabase/functions/_shared/animeHistory";
+export { ANIME_SOURCES,animeArtworkUrl,animeHttps,animeYouTubeUrl,fetchAnimeArtwork,fetchAnimeYouTubeId,importWorkTitle,normalizeAnimeTitle,parseAnimeImport } from "../../supabase/functions/_shared/animeHistory";
+export type { AnimeEpisode,AnimeHistoryEntry,AnimeHistoryState,AnimeImportItem,AnimeWork } from "../../supabase/functions/_shared/animeHistory";
 export type AnimeImportResolution={item:AnimeImportItem;work:AnimeWork|null;episode:AnimeEpisode|null;candidates:AnimeWork[];ambiguous:boolean};
 export const animeHistoryKey=(owner:string)=>['anime-history',owner] as const;
 export const ANIME_HISTORY_CHANGED='lime-anime-history-changed';

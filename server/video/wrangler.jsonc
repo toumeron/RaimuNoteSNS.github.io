@@ -4,6 +4,7 @@
   "compatibility_date": "2026-10-15",
   "workers_dev": true,
   "preview_urls": false,
+  "keep_vars": true,
   "vars": {
     "ALLOWED_ORIGINS": "http://localhost:8080,http://localhost:5173,https://toumeron.github.io",
     "SUPABASE_URL": "https://wrxaayteittkjoblgauk.supabase.co",

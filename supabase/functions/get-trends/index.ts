@@ -1,5 +1,5 @@
-import { GOOGLE_TRENDS_URL, GOOGLE_TRENDING_URL, parseGoogleTrends, parseGoogleTrendingPage, type TrendItem } from './trends.ts';
 import { boundedBody } from '../_shared/security.ts';
+import { GOOGLE_TRENDING_URL,GOOGLE_TRENDS_URL,parseGoogleTrendingPage,parseGoogleTrends,type TrendItem } from './trends.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -31,7 +31,7 @@ async function isExploreRequest(req: Request): Promise<boolean> {
   if (req.method !== 'POST') return false;
   return JSON.parse(await boundedBody(req, 4096))?.explore === true;
 }
-export async function handleTrends(req: Request): Promise<Response> {
+ async function handleTrends(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (!['GET', 'POST'].includes(req.method)) return new Response(null, { status: 405, headers: corsHeaders });
   try {

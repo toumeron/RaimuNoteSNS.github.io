@@ -1,8 +1,10 @@
-import { randomUUID } from "@/lib/utils";
-import { useSyncExternalStore, useCallback, useEffect, useState } from "react";
-import { supabase, notifySuspendedAction } from "@/lib/supabase";
-import { uploadProfileMedia, readChatImage, writeChatImage } from "@/lib/mediaThumbnail";
+import { putGemmaResource } from "@/lib/localGemmaConfig";
+import { readChatImage,uploadProfileMedia,writeChatImage } from "@/lib/mediaThumbnail";
 import { boundedResponseBlob } from "@/lib/privateMediaFetch";
+import { notifySuspendedAction,supabase } from "@/lib/supabase";
+import { randomUUID } from "@/lib/utils";
+import { useCallback,useEffect,useState,useSyncExternalStore } from "react";
+import { GEMMA_CACHE,GEMMA_READY_URL,GEMMA_RESOURCES,type LocalGemmaMessage } from "./localGemmaConfig";
 
 // aiFriends
 type AssistantItem = {
@@ -76,7 +78,22 @@ type FriendEntries = Record<string, unknown>;
 const friendFields = ['assistants','avatars','settings','memories','session-meta','backgrounds','companion'];
 const arrayFields = new Set(['assistants','memories']);
 const syncJobs = new Map<string, Promise<void>>();
+const friendSnapshots = new Map<string, string>();
+const reportedSyncFailures = new Set<string>();
 const pendingKey = (uid:string) => key(uid,'cloud-pending');
+function reportFriendSyncFailure(uid:string,error:unknown){
+ // Offline work stays in the durable outbox; connection events retry it.
+ if(typeof navigator!=='undefined'&&navigator.onLine===false)return;
+ const failure=error as {code?:string;status?:number;message?:string}|null;
+ const transient=failure?.status===0||failure?.status===429||(failure?.status??0)>=500
+  ||failure?.code==='PGRST000'||failure?.code==='PGRST001'||failure?.code==='PGRST002'
+  ||/failed to fetch|network|load failed|timeout|abort/i.test(failure?.message??'');
+ // A failed background read does not mean locally edited information was lost.
+ if(transient&&!Object.keys(read<FriendEntries>(uid,'cloud-pending',{})).length)return;
+ if(reportedSyncFailures.has(uid))return;
+ reportedSyncFailures.add(uid);
+ window.dispatchEvent(new CustomEvent('lime-friend-sync-error',{detail:{owner:uid}}));
+}
 function entriesFor(name:string,value:any):FriendEntries {
  if(arrayFields.has(name)) return Object.fromEntries((Array.isArray(value)?value:[]).map(item=>[`${name}/${item.id}`,item]));
  return Object.fromEntries(Object.entries(value??{}).map(([id,item])=>[`${name}/${id}`,item]));
@@ -94,7 +111,7 @@ function applyEntries(uid:string,entries:FriendEntries){
  window.dispatchEvent(new Event('lime-companion-change'));
  window.dispatchEvent(new Event(AI_CHAT_HISTORY_CHANGED));
 }
-export async function uploadFriendImage(blob:Blob,kind:'friend-avatar'|'friend-cover'|'chat-background',owner?:string){
+ async function uploadFriendImage(blob:Blob,kind:'friend-avatar'|'friend-cover'|'chat-background',owner?:string){
  const result=await uploadProfileMedia(new File([blob],'image.'+(blob.type==='image/png'?'png':'webp'),{type:blob.type}),kind,owner);
  return result.secure_url;
 }
@@ -124,16 +141,21 @@ export function writeFriendSetting(uid:string|null|undefined,name:string,value:u
  }
  localStorage.setItem(name==='companion'&&uid?companionKey(uid):key(uid,name),JSON.stringify(value));
  window.dispatchEvent(new Event(AI_FRIENDS_CHANGED));
- if(uid&&changed)void syncFriends(uid).catch(()=>window.dispatchEvent(new CustomEvent('lime-friend-sync-error')));
+ if(uid&&changed)void syncFriends(uid).catch(error=>reportFriendSyncFailure(uid,error));
 }
 function write(uid:string|null|undefined,name:string,value:unknown){writeFriendSetting(uid,name,value)}
 export function syncFriends(uid:string):Promise<void>{
  const running=syncJobs.get(uid);if(running)return running;
+ if(typeof navigator!=='undefined'&&navigator.onLine===false)return Promise.reject(new TypeError('Network offline'));
  let completed=false;
  const job=(async()=>{
-  const {data:auth}=await supabase.auth.getUser();if(auth.user?.id!==uid)throw new Error('フレンド情報を同期できませんでした');
+  // The RPC validates auth.uid() server-side. Avoid two extra /auth/user network
+  // requests on each focus/reconnect, and ignore jobs for a previous account.
+  const {data:auth,error:authError}=await supabase.auth.getSession();if(authError)throw authError;
+  if(auth.session?.user.id!==uid)return;
   const {data,error}=await supabase.rpc('sync_private_friends',{p_owner:uid,p_patch:{}});if(error)throw error;
   let remote=(data??{}) as FriendEntries;
+  friendSnapshots.set(uid,JSON.stringify(remote));
   if(!localStorage.getItem(key(uid,'cloud-migrated'))){
    // Remote tombstones win over old caches from another device.
    const legacy=Object.fromEntries(Object.entries(cachedEntries(uid)).filter(([id])=>!Object.hasOwn(remote,id)));
@@ -154,28 +176,51 @@ export function syncFriends(uid:string):Promise<void>{
     localStorage.setItem(pendingKey(uid),JSON.stringify({...read<FriendEntries>(uid,'cloud-pending',{}),[id]:url}));
    }
    localStorage.setItem(key(uid,'backgrounds-migrated'),'1');
-  }catch{window.dispatchEvent(new CustomEvent('lime-friend-sync-error'))}
+  }catch{
+   // Legacy IndexedDB migration is independent of the settings RPC. Keep its
+   // bytes and migration marker for retry; do not report a successful sync as failed.
+  }
   }
   while(true){
    const pending=read<FriendEntries>(uid,'cloud-pending',{});if(!Object.keys(pending).length)break;
    const patch=await cloudImages(pending,uid);
    const response=await supabase.rpc('sync_private_friends',{p_owner:uid,p_patch:patch});if(response.error)throw response.error;
    remote=(response.data??{}) as FriendEntries;
+   friendSnapshots.set(uid,JSON.stringify(remote));
    const remaining=read<FriendEntries>(uid,'cloud-pending',{});
    for(const [id,value] of Object.entries(pending))if(JSON.stringify(remaining[id])===JSON.stringify(value))delete remaining[id];
    localStorage.setItem(pendingKey(uid),JSON.stringify(remaining));
   }
-  const {data:current}=await supabase.auth.getUser();if(current.user?.id!==uid)return;
+  const {data:current,error:currentError}=await supabase.auth.getSession();if(currentError)throw currentError;
+  if(current.session?.user.id!==uid)return;
   applyEntries(uid,{...remote,...read<FriendEntries>(uid,'cloud-pending',{})});completed=true;
- })().finally(()=>{syncJobs.delete(uid);if(completed&&Object.keys(read<FriendEntries>(uid,'cloud-pending',{})).length)void syncFriends(uid).catch(()=>window.dispatchEvent(new CustomEvent('lime-friend-sync-error')))});syncJobs.set(uid,job);return job;
+  reportedSyncFailures.delete(uid);
+  window.dispatchEvent(new CustomEvent('lime-friend-sync-success',{detail:{owner:uid}}));
+ })().finally(()=>{syncJobs.delete(uid);if(completed&&Object.keys(read<FriendEntries>(uid,'cloud-pending',{})).length)void syncFriends(uid).catch(error=>reportFriendSyncFailure(uid,error))});syncJobs.set(uid,job);return job;
 }
 export function startFriendCloudSync(uid:string){
- let stopped=false,reported=false,queued=false;
- const refresh=()=>{if(stopped)return;if(syncJobs.has(uid)){if(!queued){queued=true;void syncJobs.get(uid)!.then(()=>{queued=false;refresh()},()=>{queued=false})}return;}void syncFriends(uid).then(()=>{reported=false;if(queued){queued=false;refresh()}}).catch(()=>{if(!reported){reported=true;window.dispatchEvent(new CustomEvent('lime-friend-sync-error'))}})};
+ let stopped=false,queued=false;
+ const refresh=(queueWhileRunning=false)=>{
+  if(stopped||navigator.onLine===false)return;
+  const running=syncJobs.get(uid);
+  if(running){
+   // Focus and visibilitychange commonly arrive together. Only a new remote
+   // change needs a second read after the current job has finished.
+   if(queueWhileRunning&&!queued){queued=true;void running.then(()=>{queued=false;refresh()},()=>{queued=false})}
+   return;
+  }
+  void syncFriends(uid).catch(error=>{if(!stopped)reportFriendSyncFailure(uid,error)});
+ };
+ const lifecycle=()=>refresh();
  const visible=()=>{if(document.visibilityState==='visible')refresh()};
- window.addEventListener('online',refresh);window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',visible);
- const channel=supabase.channel(`private-friends:${uid}`).on('postgres_changes',{event:'*',schema:'public',table:'profile_private_settings',filter:`user_id=eq.${uid}`},refresh).subscribe();
- refresh();return()=>{stopped=true;window.removeEventListener('online',refresh);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',visible);void supabase.removeChannel(channel)};
+ window.addEventListener('online',lifecycle);window.addEventListener('focus',lifecycle);document.addEventListener('visibilitychange',visible);
+ const channel=supabase.channel(`private-friends:${uid}`).on('postgres_changes',{event:'*',schema:'public',table:'profile_private_settings',filter:`user_id=eq.${uid}`},payload=>{
+  const incoming=(payload.new as {friend_state?:unknown}|null)?.friend_state;
+  // This consolidated table also holds unrelated account settings/records.
+  if(incoming!==undefined&&JSON.stringify(incoming)===friendSnapshots.get(uid))return;
+  refresh(true);
+ }).subscribe();
+ refresh();return()=>{stopped=true;window.removeEventListener('online',lifecycle);window.removeEventListener('focus',lifecycle);document.removeEventListener('visibilitychange',visible);void supabase.removeChannel(channel)};
 }
 type AssistantDraft = {
   id?: string
@@ -482,35 +527,94 @@ function findChatPostLink(content:string):{id:string;url:string}|null{
  return null;
 }
 
-export { loadCustomAssistants };
-export { saveCustomAssistant };
-export { deleteCustomAssistant };
-export { saveAvatars };
-export { defaultAvatarUrl };
-export type { AssistantItem };
-export { AI_FRIENDS_CHANGED };
-export type { AssistantDraft };
-export type { AvatarMap };
-export { loadAvatars };
-export { avatarOf };
-export { listAssistants };
-export { findAssistant };
-export { AI_CHAT_HISTORY_CHANGED };
-export { AI_CHAT_DELETED };
-export { runGroupFriendTurn };
-export type { FriendCallUtterance };
-export { GROUP_CALL_LISTEN };
-export { GROUP_CALL_INSTRUCTION };
-export { companionKey };
-export { readCompanion };
-export { updateCompanion };
-export { useCompanion };
-export type { CompanionPreferences };
-export { DEFAULT_COMPANION };
-export { useChatBackground };
-export { prepareChatBackground };
-export { streamChatWithFallback };
-export type { ChatModel };
-export { loadChatImage };
-export { useCachedChatImage };
-export { findChatPostLink };
+export { AI_CHAT_DELETED,AI_CHAT_HISTORY_CHANGED,AI_FRIENDS_CHANGED,avatarOf,defaultAvatarUrl,deleteCustomAssistant,findAssistant,findChatPostLink,GROUP_CALL_INSTRUCTION,listAssistants,loadAvatars,prepareChatBackground,runGroupFriendTurn,saveAvatars,saveCustomAssistant,streamChatWithFallback,updateCompanion,useCachedChatImage,useChatBackground,useCompanion };
+export type { AssistantDraft,AssistantItem,AvatarMap,FriendCallUtterance };
+export type GemmaState={status:'missing'|'downloading'|'loading'|'ready'|'error';downloaded:boolean;progress:number;error?:string};
+let state:GemmaState={status:'missing',downloaded:false,progress:0};
+const listeners=new Set<()=>void>();
+const publish=(patch:Partial<GemmaState>)=>{state={...state,...patch};listeners.forEach(listener=>listener());};
+export const subscribeLocalGemma=(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);};
+export const getLocalGemmaState=()=>state;
+let epoch=0;
+let downloadJob:Promise<void>|undefined,worker:Worker|undefined,loadJob:Promise<void>|undefined,sequence=0;
+const requests=new Map<number,{resolve:(text:string)=>void;reject:(error:Error)=>void;onText?:(text:string)=>void}>();
+function terminate(){
+ epoch++;
+ worker?.terminate();worker=undefined;loadJob=undefined;
+ for(const request of requests.values())request.reject(new DOMException('停止しました','AbortError'));
+ requests.clear();
+ if(state.downloaded)publish({status:'ready',error:undefined});
+}
+export const releaseLocalGemma=()=>terminate();
+function getWorker(){
+ if(!worker){
+  worker=new Worker(new URL("./localGemma.worker.ts",import.meta.url),{type:'module'});
+  worker.onmessage=({data})=>{
+   const request=requests.get(data.id);if(!request)return;
+   if(data.type==='text'){request.onText?.(data.text);return;}
+   requests.delete(data.id);
+   if(data.error){const error=new Error(data.error);if(import.meta.env.DEV&&typeof data.stack==='string')error.stack=data.stack;request.reject(error);}else request.resolve(data.text??'');
+  };
+  worker.onerror=()=>{const error=new Error('端末内モデルを実行できませんでした');for(const request of requests.values())request.reject(error);requests.clear();worker?.terminate();worker=undefined;loadJob=undefined;publish({status:'error',error:error.message});};
+ }
+ return worker;
+}
+function request(type:'load'|'generate',payload:object={},onText?:(text:string)=>void){
+ const id=++sequence;
+ return new Promise<string>((resolve,reject)=>{requests.set(id,{resolve,reject,onText});try{getWorker().postMessage({id,type,...payload});}catch(error){requests.delete(id);reject(error);}});
+}
+export async function checkLocalGemmaDownload(){
+ if(downloadJob)return;
+ try{
+  const cache=await caches.open(GEMMA_CACHE);
+  const ready=!!await cache.match(GEMMA_READY_URL)&& (await Promise.all(GEMMA_RESOURCES.map(url=>cache.match(url)))).every(Boolean);
+  if(!downloadJob&&state.status!=='loading')publish({downloaded:ready,status:ready?'ready':'missing',progress:ready?100:0});
+ }catch{publish({status:'missing',downloaded:false});}
+}
+/** Only fixed model/runtime URLs are downloaded; no messages enter this path. */
+export function downloadLocalGemma():Promise<void>{
+ if(downloadJob)return downloadJob;
+ if(state.downloaded)return Promise.resolve();
+ downloadJob=(async()=>{
+  publish({status:'downloading',progress:0,error:undefined});
+  try{
+   if(!('caches' in globalThis))throw new Error('このブラウザーではモデルを端末内に保存できません');
+   const cache=await caches.open(GEMMA_CACHE);let completed=0,lastUpdate=0;
+   for(const url of GEMMA_RESOURCES){
+    if(!await cache.match(url)){
+     const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer'});
+     if(!response.ok||!response.body)throw new Error(`モデルのダウンロードに失敗しました (${response.status})`);
+     const total=Number(response.headers.get('content-length'));let loaded=0;
+     const stream=response.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({transform(chunk,controller){
+      loaded+=chunk.byteLength;controller.enqueue(chunk);
+      if(Date.now()-lastUpdate>120){lastUpdate=Date.now();publish({progress:Math.min(99,(completed+(total?Math.min(1,loaded/total):0))/GEMMA_RESOURCES.length*100)});}
+     }}));
+     try{await putGemmaResource(cache,url,new Response(stream,{headers:response.headers,status:response.status}));}catch(error){throw new Error(`モデルを端末内に保存できませんでした (${url.split('/').at(-1)}): ${error instanceof Error?error.message:String(error)}`);}
+    }
+    completed++;publish({progress:completed/GEMMA_RESOURCES.length*100});
+   }
+   await cache.put(GEMMA_READY_URL,new Response('ready'));
+   // Persistence is best-effort; absence never enables a server fallback.
+   void navigator.storage?.persist?.().catch(()=>{});
+   publish({status:'ready',downloaded:true,progress:100});
+  }catch(error){publish({status:'error',downloaded:false,error:error instanceof Error?error.message:'モデルを保存できませんでした'});throw error;}
+ })().finally(()=>{downloadJob=undefined;});
+ return downloadJob;
+}
+export async function loadLocalGemma(){
+ await downloadLocalGemma();
+ if(!loadJob){const jobEpoch=epoch;loadJob=(async()=>{publish({status:'loading',error:undefined});await request('load');if(jobEpoch===epoch)publish({status:'ready'});})().catch(error=>{if(jobEpoch===epoch){terminate();publish({status:'error',error:error.message});}throw error;});}
+ return loadJob;
+}
+export async function deleteLocalGemma(){
+ if(downloadJob)throw new Error('ダウンロードが完了してから削除してください');
+ terminate();await caches.delete(GEMMA_CACHE);publish({status:'missing',downloaded:false,progress:0,error:undefined});
+}
+export async function generateLocalGemma(messages:LocalGemmaMessage[],instructions:string,signal:AbortSignal,onText:(text:string)=>void,maxNewTokens=256){
+ const abort=()=>terminate();signal.addEventListener('abort',abort,{once:true});
+ try{
+  if(signal.aborted)throw signal.reason;
+  await loadLocalGemma();if(signal.aborted)throw signal.reason;
+  return await request('generate',{messages,instructions,maxNewTokens},onText);
+ }finally{signal.removeEventListener('abort',abort);}
+}

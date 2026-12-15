@@ -1,6 +1,6 @@
-import { quota, boundedBody } from '../_shared/security.ts';
-import { CALM_FEMALE_VOICE_ID, PCM_SAMPLE_RATE } from "./../_shared/chatContext.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { CALM_FEMALE_VOICE_ID,PCM_SAMPLE_RATE } from "../_shared/chatContext.ts";
+import { boundedBody,quota } from '../_shared/security.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',

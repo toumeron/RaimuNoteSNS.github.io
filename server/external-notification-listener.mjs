@@ -93,7 +93,7 @@ return stop;
 
 // external-notification-events.mjs
 // Pure decoding shared by the permanent listener and its tests.
-export function blueskyEvent(message, target) {
+ function blueskyEvent(message, target) {
  const commit=message?.commit;
  if(message?.kind!=='commit'||commit?.operation!=='create'||commit.collection!=='app.bsky.feed.post'||!commit.rkey||commit.record?.reply)return null;
  const record=commit.record;const created_at=record?.createdAt;
@@ -102,7 +102,7 @@ export function blueskyEvent(message, target) {
  const images=(embed?.images??[]).map(image=>image.image?.ref?.$link).filter(Boolean).map(cid=>`https://cdn.bsky.app/img/feed_thumbnail/plain/${encodeURIComponent(message.did)}/${encodeURIComponent(cid)}@jpeg`);
  return {id:`bsky:at://${message.did}/app.bsky.feed.post/${commit.rkey}`,created_at,name:target.target_name||target.external_actor,avatar:target.target_avatar_url||'',content:record.text??'',images};
 }
-export function misskeyEvent(message, target) {
+ function misskeyEvent(message, target) {
  if(message?.type!=='channel'||message.body?.id!=='lime-new-posts'||message.body.type!=='note')return null;
  const note=message.body.body;
  if(!note?.id||note.visibility!=='public'||note.replyId||note.renoteId&&!note.text&&!note.files?.length)return null;

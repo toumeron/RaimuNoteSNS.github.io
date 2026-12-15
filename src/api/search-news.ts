@@ -1,12 +1,11 @@
-import { supabase } from "@/lib/supabase";
 import { getPostById } from "@/api/posts";
-import { type PostWithAuthor, type User } from "@/types/index";
-import { searchXPage, xFeed } from "@/lib/fxTwitter";
-import { TOPICS, type TopicPreferences, recommendationMatchesFollowedTopics, recommendationIsDismissed, isRecommendationAuthorRejected, rankRecommendations, rejectedRecommendationTopics, type RecommendationPreferences } from "@/lib/recommendations";
-import { isTimelinePost, normalizeTimelineBlueskyPost, externalRead } from "@/lib/utils";
-import { getRecommendationPreferences } from "@/api/recommendations";
-import { type MarketRange, type MarketQuote } from "../../supabase/functions/market-data/http.ts";
+import { searchXPage,xFeed } from "@/lib/externalAccounts";
+import { isRecommendationAuthorRejected,rankRecommendations,rejectedRecommendationTopics,TOPICS,type RecommendationPreferences,type TopicPreferences } from "@/lib/recommendations";
 import { applyCachedRecommendationVisuals } from "@/lib/recommendationVisual";
+import { supabase } from "@/lib/supabase";
+import { externalRead,isTimelinePost,normalizeTimelineBlueskyPost } from "@/lib/utils";
+import { type PostWithAuthor,type User } from "@/types/index";
+import { type MarketQuote,type MarketRange } from "../../supabase/functions/market-data/http.ts";
 
 // search-news
 type SearchNewsItem = {id: string; title: string; content: string; category: string; created_at: string; source?: 'limenote' | 'bluesky'; updated_at?: string; source_post_ids?: unknown; related_post_ids?: unknown; related_posts?: unknown};
@@ -159,50 +158,9 @@ async function getTwitterTrendPage(previous:TwitterTrendCursor,signal?:AbortSign
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);controller.abort();}
 }
 
-// twitter-videos
-type TwitterVideosPosition={cursor:string|null;done:boolean};
-type TwitterVideoCursor={authors:Record<string,TwitterVideosPosition>;topics:Record<string,TwitterVideosPosition>;round:number;popular?:TwitterVideosPosition;seen?:string[];preferences:Awaited<ReturnType<typeof getRecommendationPreferences>>};
-/** Read metadata only; the lightbox downloads media for the active slide. */
-async function getTwitterVideoPage(viewerId:string,previous?:TwitterVideoCursor,signal?:AbortSignal):Promise<{posts:PostWithAuthor[];nextCursor:TwitterVideoCursor|null}>{
- let cursor:TwitterVideoCursor;
- if(previous)cursor={...previous,authors:structuredClone(previous.authors),topics:structuredClone(previous.topics),popular:{...(previous.popular??{cursor:null,done:false})},seen:[...(previous.seen??[])]};
- else{
-  const [preferences,follows]=await Promise.all([getRecommendationPreferences(viewerId,()=>{},signal).catch(error=>{if(signal?.aborted)throw error;return {authors:{},terms:{}} as Awaited<ReturnType<typeof getRecommendationPreferences>>;}),supabase.from('follows').select('external_profile,external_handle').eq('follower_id',viewerId).eq('approved',true).in('external_provider',['x','twitter']).abortSignal(signal!)]);
-  if(follows.error)throw follows.error;
-  const actorFor=(id:string,handle?:string)=>handle?`${handle.replace(/^@/,'').replace(/@(?:twitter|x)\.com$/i,'')}@twitter.com`:id;
-  const actors=(follows.data??[]).flatMap(row=>{
-   const id=row.external_profile?.id,handle=row.external_handle||row.external_profile?.username||preferences.authorHandles?.[id];
-   return handle||id?[actorFor(id,handle)]:[];
-  });
-  actors.push(...Object.entries(preferences.authors).filter(([id,weight])=>weight>0&&(id.startsWith('x-user:')||/@(?:twitter|x)\.com$/i.test(id))).map(([id])=>actorFor(id,preferences.authorHandles?.[id])));
-  const terms=(preferences.followedTopics??[]).filter(topic=>!preferences.dismissedTopics?.includes(topic)).flatMap(topic=>TOPICS.find(row=>row.id===topic)?.queries.slice(0,1)??[]);
-  cursor={authors:Object.fromEntries([...new Set(actors)].map(actor=>[actor,{cursor:null,done:false}])),topics:Object.fromEntries([...new Set(terms)].map(term=>[term,{cursor:null,done:false}])),round:0,popular:{cursor:null,done:false},seen:[],preferences};
- }
- const jobs:Promise<PostWithAuthor[]>[]=[];
- const choose=(positions:Record<string,TwitterVideosPosition>)=>{const entries=Object.entries(positions).filter(([,position])=>!position.done);return entries.length?entries[cursor.round%entries.length]:undefined;};
- const active=Object.entries(cursor.authors).filter(([,state])=>!state.done);
- const authors=Array.from({length:Math.min(2,active.length)},(_,i)=>active[(cursor.round+i)%active.length]);
- const topic=choose(cursor.topics);cursor.round+=Math.max(1,authors.length);
- for(const author of authors)jobs.push((async()=>{const [actor,state]=author,page=await xFeed({actor,cursor:state.cursor,filter:'posts_with_media',limit:20,signal});state.done=!page.cursor||page.cursor===state.cursor;state.cursor=page.cursor;return page.posts.map(normalizeTimelineBlueskyPost);})());
- if(topic)jobs.push((async()=>{const [term,state]=topic,page=await searchXPage(`${term} filter:videos`,{cursor:state.cursor,feed:'media',preferAlternative:true,limit:2,signal});state.done=!page.cursor||page.cursor===state.cursor;state.cursor=page.cursor;return page.posts.map(normalizeTimelineBlueskyPost).filter(post=>recommendationMatchesFollowedTopics(post,cursor.preferences.followedTopics??[]));})());
- const results=await Promise.allSettled(jobs);if(signal?.aborted)throw signal.reason;
- const seen=new Set(cursor.seen??[]);
- let posts=[...new Map(results.flatMap(result=>result.status==='fulfilled'?result.value:[]).filter(post=>post.externalVideo&&!seen.has(post.id)&&!recommendationIsDismissed(post,cursor.preferences)).map(post=>[post.id,post])).values()];
- if(!posts.length&&!cursor.popular?.done){
-  const state=cursor.popular??{cursor:null,done:false};cursor.popular=state;
-  const page=await searchXPage('filter:videos',{cursor:state.cursor,feed:'top',preferAlternative:true,limit:6,signal});
-  if(signal?.aborted)throw signal.reason;
-  state.done=!page.cursor||page.cursor===state.cursor;state.cursor=page.cursor;
-  posts=[...new Map(page.posts.map(normalizeTimelineBlueskyPost).filter(post=>post.externalVideo&&!seen.has(post.id)&&!recommendationIsDismissed(post,cursor.preferences)).map(post=>[post.id,post])).values()];
- }
- if(!posts.length&&results.length&&results.every(result=>result.status==='rejected'))throw (results[0] as PromiseRejectedResult).reason;
- cursor.seen=[...seen,...posts.map(post=>post.id)];
- return {posts,nextCursor:[...Object.values(cursor.authors),...Object.values(cursor.topics),cursor.popular??{cursor:null,done:false}].some(state=>!state.done)?cursor:null};
-}
-
 // marketData
-export {MARKET_ASSETS,MARKET_RANGES,matchMarketAsset,suggestMarketAssets} from "./../../supabase/functions/market-data/http.ts";
-export type {MarketAsset,MarketRange,MarketQuote,MarketPoint} from "./../../supabase/functions/market-data/http.ts";
+export { MARKET_ASSETS,MARKET_RANGES,matchMarketAsset,suggestMarketAssets } from "../../supabase/functions/market-data/http.ts";
+export type { MarketAsset,MarketPoint,MarketQuote,MarketRange } from "../../supabase/functions/market-data/http.ts";
 async function getMarketQuote(symbol:string,range:MarketRange,signal?:AbortSignal):Promise<MarketQuote>{
  const url=new URL(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/market-data`);
  url.search=new URLSearchParams({symbol,range}).toString();
@@ -294,34 +252,15 @@ async function relayBlueskySearch(endpoint:string,params:URLSearchParams,signal?
  return new Response(JSON.stringify(result.data.data),{status:200,headers:{'Content-Type':'application/json'}});
 }
 
-export { sourceIds };
-export { getNewsSources };
-export { latestNewsPerSource };
-export { getLatestSearchNews };
-export { getNewsStory };
-export { getNewsHistory };
-export { getNewsRelatedPosts };
-export type { SearchNewsItem };
-export type { NewsSources };
-export { createTwitterTrendCursor };
-export { getTwitterTrendPage };
-export type { TwitterTrendCursor };
-export { getTwitterVideoPage };
-export type { TwitterVideoCursor };
-export { getMarketQuote };
-export { formatMarketPrice };
-export { twitterSearchQuery };
-export { searchTwitterResults };
-export { searchProviderBatch };
-export { relayTwitterSearch };
-export { relayBlueskySearch };
+export { createTwitterTrendCursor,formatMarketPrice,getLatestSearchNews,getMarketQuote,getNewsHistory,getNewsRelatedPosts,getNewsStory,getTwitterTrendPage,latestNewsPerSource,relayBlueskySearch,relayTwitterSearch,searchProviderBatch,searchTwitterResults,twitterSearchQuery };
+export type { NewsSources,SearchNewsItem,TwitterTrendCursor };
 
 
 // recommendation-twitter
 type SourcePosition={cursor:string|null;done:boolean;retryAfter?:number;query?:string;mode?:'media-top'|'media';fallback?:boolean};
 export type TwitterRecommendationCursor={positions:Record<string,SourcePosition>;round:number;authors?:Record<string,SourcePosition>;authorRound?:number;blockedActors?:string[]};
 /** Rotate followed creators and topic discovery with independent, retryable source positions. */
-export async function getRecommendationTwitterPage(preferences:RecommendationPreferences,previous?:TwitterRecommendationCursor,signal?:AbortSignal,viewer:string|null=null,excludedAuthors:Record<string,string>={}):Promise<{posts:import('@/types').PostWithAuthor[];next?:TwitterRecommendationCursor;state:TwitterRecommendationCursor;error?:Error;attempted:boolean}>{
+export async function getRecommendationTwitterPage(preferences:RecommendationPreferences,previous?:TwitterRecommendationCursor,signal?:AbortSignal,viewer:string|null=null,excludedAuthors:Record<string,string>={}):Promise<{posts:import('@/types/index').PostWithAuthor[];next?:TwitterRecommendationCursor;state:TwitterRecommendationCursor;error?:Error;attempted:boolean}>{
  const excludedTopics=new Set(rejectedRecommendationTopics(preferences));
  const followed=(preferences.followedTopics??[]).filter(topic=>!excludedTopics.has(topic));
  // Prefer the specific artwork topic over a broad "anime" conversation search.

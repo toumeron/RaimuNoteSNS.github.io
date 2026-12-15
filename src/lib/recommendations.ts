@@ -1,8 +1,7 @@
+import { applyCachedRecommendationVisuals,classifyRecommendationVisual,createVisualSimilarityComparator,visualSimilarity as directVisualSimilarity,readVisualCache,recommendationImageIdentity,restoreRecommendationVisuals,visualMatchesRecommendationTopic } from "@/lib/recommendationVisual";
 import { isTimelinePost } from "@/lib/utils";
 import { type PostWithAuthor } from "@/types/index";
-import { visualSimilarity as directVisualSimilarity, createVisualSimilarityComparator, readVisualCache, applyCachedRecommendationVisuals, visualMatchesRecommendationTopic, restoreRecommendationVisuals, classifyRecommendationVisual, recommendationImageIdentity } from "@/lib/recommendationVisual";
-import { type RecommendationCursor } from "@/api/recommendations";
-import { type getBalancedRecommendationPage } from "@/api/balanced-recommendations";
+import { classifyTrendCategory,trendSearchVolume } from "../../supabase/functions/get-trends/trends.ts";
 
 // recommendations
 // recommendationSignals
@@ -183,19 +182,6 @@ function rankTopicPosts(posts:PostWithAuthor[],topic:TopicId,preferences:Recomme
   ids.add(id);if(fingerprint)fingerprints.add(fingerprint);return true;
  }).sort((a,b)=>score(b)-score(a)||b.createdAt.localeCompare(a.createdAt)||recommendationIdentity(a).localeCompare(recommendationIdentity(b)));
 }
-
-// recommendationPaging
-function preserveRecommendationHistory(cursor:RecommendationCursor,shown:PostWithAuthor[]):RecommendationCursor {
- const seen=[...new Set([...cursor.seen,...shown.flatMap(post=>[recommendationIdentity(post),...(recommendationFingerprint(post)?[recommendationFingerprint(post)!]:[])])])];
- const allCounts={...(cursor.authorCounts??{})},shownCounts:Record<string,number>={};
- for(const post of shown)shownCounts[post.userId]=(shownCounts[post.userId]??0)+1;
- for(const [actor,count] of Object.entries(shownCounts))allCounts[actor]=Math.max(allCounts[actor]??0,count);
- const counts={...(cursor.twitterAuthorCounts??{})},handles={...(cursor.twitterAuthorHandles??{})},visibleCounts:Record<string,number>={};
- for(const post of shown)if(post.source==='x'||post.id.startsWith('x:')){visibleCounts[post.userId]=(visibleCounts[post.userId]??0)+1;handles[post.userId]=post.author.username;}
- for(const [actor,count] of Object.entries(visibleCounts))counts[actor]=Math.max(counts[actor]??0,count);
- const twitter=shown.filter(post=>post.source==='x'||post.id.startsWith('x:')).length;
- return {...cursor,seen,authorCounts:allCounts,twitterAuthorCounts:counts,twitterAuthorHandles:handles,history:shown.slice(-20),providerTotals:{twitter,other:shown.length-twitter}};
-}
 function uniqueRecommendationPosts(posts:PostWithAuthor[],shown:PostWithAuthor[]=[]):PostWithAuthor[] {
  const seen=new Set(shown.flatMap(post=>[recommendationIdentity(post),...(recommendationFingerprint(post)?[recommendationFingerprint(post)!]:[])]));
  return posts.filter(post=>{
@@ -204,29 +190,7 @@ function uniqueRecommendationPosts(posts:PostWithAuthor[],shown:PostWithAuthor[]
   seen.add(id);if(fingerprint)seen.add(fingerprint);return true;
  });
 }
-
-// recommendationReserve
-type Page=Awaited<ReturnType<typeof getBalancedRecommendationPage>>;
 const KEY='lime-recommendation-reserve-v2';
-const MAX_AGE=120_000;
-/** Only an unconsumed, accepted reserve is persisted, scoped to the active account and sources. */
-function readRecommendationReserve(scope:string):Page|undefined{
- try{
-  const entry=JSON.parse(sessionStorage.getItem(KEY)??'null');
-  if(!entry||entry.scope!==scope||Date.now()-entry.at>MAX_AGE||Date.now()<entry.at)return;
-  const page=entry.page;
-  if(!Array.isArray(page?.posts)||page.posts.length<20||!page.preferences?.authors||!page.preferences?.terms)return;
-  if(!page.posts.every((post:any)=>typeof post.id==='string'&&typeof post.userId==='string'&&post.author&&Array.isArray(post.imageUrls)))return;
-  if(page.next&&(!Array.isArray(page.next.remaining)||!Array.isArray(page.next.seen)||!Array.isArray(page.next.history)))return;
-  const posts=restoreRecommendationVisuals(page.posts);
-  if(posts.some(post=>{const visual=post.recommendationVisual;return !visual||['unknown','render-3d','vehicle'].includes(visual.kind)||visual.confidence<.25||visual.similarity<.24||page.preferences.followedTopics?.length&&!page.preferences.followedTopics.some((topic:any)=>visualMatchesRecommendationTopic(visual,topic));}))return;
-  return {...page,posts,preferences:{...page.preferences,visualOnly:true,allowUnverifiedMedia:false,likedSamples:restoreRecommendationVisuals(page.preferences.likedSamples??[])}};
- }catch{return;}
-}
-function saveRecommendationReserve(scope:string,page:Page){
- if(page.posts.length<20)return;
- try{sessionStorage.setItem(KEY,JSON.stringify({scope,at:Date.now(),page}));}catch{}
-}
 function clearRecommendationReserve(){try{sessionStorage.removeItem(KEY);sessionStorage.removeItem('lime-recommendation-reserve-v1');}catch{}}
 
 // recommendationCatalog
@@ -419,14 +383,6 @@ function readRecommendationImpressions(viewerId:string|null,now=Date.now()):Reco
     return Object.fromEntries(Object.entries(data).filter(([,row]:[string,any])=>row && Number.isFinite(row.at) && row.at<=now && now-row.at<30*86400000 && Number.isFinite(row.count)));
   } catch {return {};}
 }
-function recordRecommendationImpression(id:string,viewerId:string|null,now=Date.now(),fingerprint?:string) {
-  try {
-    const data=readRecommendationImpressions(viewerId,now);
-    for(const key of [id,...(fingerprint?[fingerprint]:[])])data[key]={at:now,count:Math.min(10,(data[key]?.count ?? 0)+1)};
-    const rows=Object.entries(data).sort((a,b)=>b[1].at-a[1].at).slice(0,2000);
-    localStorage.setItem(impressionKey(viewerId),JSON.stringify(Object.fromEntries(rows)));
-  } catch { /* Storage is optional; never interrupt browsing. */ }
-}
 type RecommendationDelivery={at:number;userId:string;fingerprint?:string};
 const deliveredMemory=new Map<string,Record<string,RecommendationDelivery>>();
 const deliveredKey=(viewerId:string|null)=>`lime_recommendation_deliveries:${viewerId??'guest'}`;
@@ -436,12 +392,6 @@ function readRecommendationDeliveries(viewerId:string|null,now=Date.now()):Recor
  // Ignore legacy persisted deliveries, which suppressed unseen work for 30 days.
  const stored=deliveredMemory.get(deliveredKey(viewerId))??{};
  return Object.fromEntries(Object.entries(stored).filter(([,row])=>Number.isFinite(row.at)&&row.at<=now&&now-row.at<120000)) as Record<string,RecommendationDelivery>;
-}
-function recordRecommendationDelivery(posts:PostWithAuthor[],viewerId:string|null,now=Date.now()):void{
- const key=deliveredKey(viewerId),rows=readRecommendationDeliveries(viewerId,now);
- for(const post of posts)rows[recommendationIdentity(post)]={at:now,userId:post.userId,fingerprint:recommendationFingerprint(post)};
- const bounded=Object.fromEntries(Object.entries(rows).sort((a,b)=>b[1].at-a[1].at).slice(0,5000));
- deliveredMemory.set(key,bounded);
 }
 /** Keep a hard run limit independently of popularity or creator affinity. */
 function selectRecommendationPage(ranked:PostWithAuthor[],preferences:RecommendationPreferences,history:PostWithAuthor[],limit=20){
@@ -784,54 +734,8 @@ function recordRecommendationLike(post:PostWithAuthor,liked:boolean,viewerId:str
   } catch { /* A disabled/full local store must not fail a successful like. */ }
 }
 
-export { selectRecommendationLikeSamples };
-export { recommendationTerms };
-export { addRecommendationInterest };
-export { recommendationQueries };
-export { readRecommendationImpressions };
-export { recordRecommendationImpression };
-export { readRecommendationDeliveries };
-export { recordRecommendationDelivery };
-export { selectRecommendationPage };
-export { scoreRecommendation };
-export { recommendationNeedsPersonalMediaEvidence };
-export { rejectedRecommendationTopics };
-export { isRecommendationAuthorRejected };
-export { recommendationIsDismissed };
-export { rankRecommendations };
-export { readRecommendationLikes };
-export { readRecommendationLikedIds };
-export { recordRecommendationLike };
-export type { RecommendationFeedback };
-export type { RecommendationPreferences };
-export type { RecommendationScore };
-export { recommendationText };
-export { recommendationTopicSignals };
-export { hasCuratedArtworkSource };
-export { hasDeclaredArtworkContext };
-export { recommendationMatchesFollowedTopics };
-export { recommendationTopicAffinity };
-export { topicAuthorCandidates };
-export { recommendationOriginLanguages };
-export { recommendationIdentity };
-export { recommendationFingerprint };
-export { isDeclaredGeneratedArt };
-export { isUnrelatedCryptoRecommendation };
-export { recommendationIsEligible };
-export { recordRecommendationEngagement };
-export type { RecommendationAction };
-export { topicPostRelevance };
-export { rankTopicPosts };
-export { preserveRecommendationHistory };
-export { uniqueRecommendationPosts };
-export { readRecommendationReserve };
-export { saveRecommendationReserve };
-export { clearRecommendationReserve };
-export { applyCatalogRecommendationVisuals };
-export { parseRecommendationCatalog };
-export { readRecommendationCatalog };
-export { RECOMMENDATION_CATALOG_VERSION };
-export { RECOMMENDATION_CATALOG_MAX_AGE };
+export { addRecommendationInterest,applyCatalogRecommendationVisuals,clearRecommendationReserve,isDeclaredGeneratedArt,isRecommendationAuthorRejected,rankRecommendations,rankTopicPosts,readRecommendationCatalog,readRecommendationImpressions,readRecommendationLikes,recommendationFingerprint,recommendationIdentity,recommendationIsDismissed,recommendationIsEligible,recommendationOriginLanguages,recommendationQueries,recommendationTopicSignals,recordRecommendationEngagement,recordRecommendationLike,rejectedRecommendationTopics,scoreRecommendation,selectRecommendationLikeSamples,selectRecommendationPage,topicAuthorCandidates,uniqueRecommendationPosts };
+export type { RecommendationAction,RecommendationFeedback,RecommendationPreferences };
 
 
 // topics
@@ -875,30 +779,6 @@ function topicAffinity(content:string,preferences:Partial<TopicPreferences>):num
 
 const GLOBAL_TOPICS:TopicId[]=['economy','business','crypto'];
 
-// trend-categories
-type TrendCategory = 'スポーツ' | 'エンターテインメント';
-// Use explicit source categories first, then the topic and related headlines.
-// Unknown topics stay unclassified instead of leaking into either category.
-const sports = /スポーツ|sports|野球|サッカー|バスケット|バスケ|テニス|卓球|ラグビー|バレー|ゴルフ|相撲|陸上|水泳|競馬|競輪|フィギュア|オリンピック|五輪|大谷翔平|ドジャース|ヤンキース|阪神|巨人|ソフトバンク|日本ハム|楽天イーグルス|西武|浦和レッズ|ヴィッセル|横浜マリノス|ワールドカップ|プレミアリーグ|チャンピオンズリーグ|首位打者|ホームラン|本塁打|\b(?:nba|mlb|nfl|nhl|fifa|uefa|f1|jリーグ)\b/i;
-const entertainment = /エンタメ|エンターテ[イィ](?:ン)?メント|entertainment|芸能|音楽|映画|アニメ|漫画|マンガ|ゲーム|声優|俳優|女優|歌手|アイドル|ドラマ|テレビ|バラエティ|お笑い|コンサート|アルバム|シングル|新曲|ライブツアー|フェス|配信者|vtuber|ポケモン|任天堂|プレイステーション|プロセカ|初音ミク|ボーカロイド|乃木坂|櫻坂|日向坂|ジャニーズ|ホロライブ|にじさんじ|\b(?:akb48|bts|snow man|netflix|nintendo|playstation)\b/i;
-function classifyTrendCategory(title: string, context = '', category = ''): TrendCategory | undefined {
-  if (sports.test(category)) return 'スポーツ';
-  if (entertainment.test(category)) return 'エンターテインメント';
-  if (sports.test(title)) return 'スポーツ';
-  if (entertainment.test(title)) return 'エンターテインメント';
-  const sportHits = context.split(/[。\n]/).filter(line => sports.test(line)).length;
-  const entertainmentHits = context.split(/[。\n]/).filter(line => entertainment.test(line)).length;
-  if (sportHits > entertainmentHits) return 'スポーツ';
-  if (entertainmentHits > sportHits) return 'エンターテインメント';
-  return undefined;
-}
-function trendSearchVolume(value: string): number {
-  const match = value.replace(/,/g, '').match(/^(\d+(?:\.\d+)?)\s*([KMB万億]?)/i);
-  if (!match) return 0;
-  const multiplier: Record<string, number> = {K: 1e3, M: 1e6, B: 1e9, 万: 1e4, 億: 1e8};
-  return Number(match[1]) * (multiplier[match[2].toUpperCase()] ?? 1);
-}
-
 // search-trends
 type ExploreTrend = {title: string; traffic: string; rank?: number; category?: string; categories?: string[]; context?: string};
 function prepareExploreTrends(trends: ExploreTrend[], news: {title: string; content: string; category: string}[]): ExploreTrend[] {
@@ -918,17 +798,5 @@ function rankPersonalTrends(trends: ExploreTrend[], preferences: RecommendationP
   return scored.sort((a, b) => b.score - a.score || a.index - b.index).map(row => row.trend);
 }
 
-export { isTopicId };
-export { matchingTopics };
-export { topicAffinity };
-export { TOPICS };
-export type { TopicId };
-export type { TopicPreferences };
-export { EMPTY_TOPIC_PREFERENCES };
-export { GLOBAL_TOPICS };
-export { classifyTrendCategory };
-export { trendSearchVolume };
-export type { TrendCategory };
-export { prepareExploreTrends };
-export { rankPersonalTrends };
-export type { ExploreTrend };
+export { classifyTrendCategory,EMPTY_TOPIC_PREFERENCES,isTopicId,matchingTopics,prepareExploreTrends,rankPersonalTrends,TOPICS,trendSearchVolume };
+export type { ExploreTrend,TopicId,TopicPreferences };

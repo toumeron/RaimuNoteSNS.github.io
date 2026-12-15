@@ -1,9 +1,9 @@
 // Legacy filename retained. Configures event delivery; never schedules jobs or publishes GitHub Pages.
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {randomBytes} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp,readFile,rm,writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const projectRef=(await readFile('supabase/.temp/project-ref','utf8')).trim();
 if(!/^[a-z0-9]{20}$/.test(projectRef))throw new Error('Invalid linked project reference');
 if(!process.argv.includes('--apply')){

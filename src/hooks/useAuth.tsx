@@ -1,17 +1,14 @@
-import { setAccountSuspended, SUSPENSION_EVENT, getPrivateBotPrompt } from "@/lib/supabase";
-import { setExternalAccountOwner, initialiseExternalAccounts, refreshExternalAccounts } from "@/lib/externalAccounts";
-import { accountAboutKey, syncAccountConnection } from "@/api/users";
+import { accountAboutKey,syncAccountConnection } from "@/api/users";
+import { noBrowserSubscription,sharedBrowserStore } from "@/hooks/useViewportWidth";
+import { BSKY_SESSION_STORAGE_KEY,getStoredBlueskySession,type BlueskySession } from "@/lib/bluesky";
+import { initialiseExternalAccounts,isMisskeyId,isXId,refreshExternalAccounts,setExternalAccountOwner } from "@/lib/externalAccounts";
 import { clearPrivateMedia } from "@/lib/privateMediaFetch";
+import { ACTIVE_ACCOUNT_KEY,activateAccountIntegrations,getSavedAccountTokens,markSavedAccountNeedsLogin,readSavedAccounts,removeSavedAccount,saveAccountSession,SAVED_ACCOUNTS_EVENT,SAVED_ACCOUNTS_KEY,type SavedAccount } from "@/lib/savedAccounts";
+import { getPrivateBotPrompt,readLimeProStatus,setAccountSuspended,supabase,SUSPENSION_EVENT } from "@/lib/supabase";
 import { isInstalledPwa } from "@/lib/utils";
-import { useQueryClient, useMutation, useQuery } from "@tanstack/react-query";
-import { Fragment, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { supabase } from "@/lib/supabase";
-import { activateAccountIntegrations, getSavedAccountTokens, markSavedAccountNeedsLogin, readSavedAccounts, removeSavedAccount, saveAccountSession, SAVED_ACCOUNTS_EVENT, SAVED_ACCOUNTS_KEY, type SavedAccount } from "@/lib/savedAccounts";
-import { type Session, type User as SupabaseUser } from "@supabase/supabase-js";
-import { isXId } from "@/lib/fxTwitter";
-import { isMisskeyId } from "@/lib/misskey";
-import { BSKY_SESSION_STORAGE_KEY, getStoredBlueskySession, type BlueskySession } from "@/lib/bluesky";
-import { noBrowserSubscription, sharedBrowserStore } from "@/hooks/useViewportWidth";
+import { type Session,type User as SupabaseUser } from "@supabase/supabase-js";
+import { useMutation,useQuery,useQueryClient } from "@tanstack/react-query";
+import { createContext,Fragment,useContext,useEffect,useRef,useState,useSyncExternalStore } from "react";
 
 // useAuth
 // ユーザー情報の型定義（Supabaseの基本情報にプロフィール情報を統合）
@@ -337,6 +334,22 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
 // コンテキストを利用するためのカスタムフック
 const useAuth = () => useContext(AuthContext);
 
+let limeProRevision=0;
+const limeProChanges=sharedBrowserStore(()=>limeProRevision,update=>{
+ const changed=()=>update(++limeProRevision);
+ const storage=(event:StorageEvent)=>{if(event.key==='limepro_status'||event.key===null)changed();};
+ window.addEventListener('limepro-status-changed',changed);window.addEventListener('storage',storage);
+ const channel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('limepro-status');
+ channel?.addEventListener('message',changed);
+ return()=>{window.removeEventListener('limepro-status-changed',changed);window.removeEventListener('storage',storage);channel?.close();};
+});
+/** UI events only request a fresh server read; their advertised status is never trusted. */
+function useLimeProStatus(enabled=true){
+ const {user}=useAuth();
+ const revision=useSyncExternalStore(enabled?limeProChanges.subscribe:noBrowserSubscription,limeProChanges.getSnapshot,()=>0);
+ return useQuery({queryKey:['limepro-status',user?.id,revision],queryFn:({signal})=>readLimeProStatus(user!.id,signal),enabled:enabled&&!!user?.id,staleTime:30_000,retry:false,refetchOnWindowFocus:true});
+}
+
 // useBlueskySession
 const store=sharedBrowserStore(()=>getStoredBlueskySession(),update=>{
  const sync=()=>update(getStoredBlueskySession());
@@ -354,7 +367,9 @@ const noSession=()=>null;
 /** Share login/logout/token refresh events. Twitter and Misskey never subscribe. */
 function useBlueskySession(targetId?:string):BlueskySession|null{
  const enabled=!isMisskeyId(targetId)&&!isXId(targetId);
- return useSyncExternalStore(enabled?store.subscribe:noBrowserSubscription,enabled?store.getSnapshot:noSession,noSession);
+ const {user}=useAuth(),pro=useLimeProStatus(enabled);
+ const session=useSyncExternalStore(enabled?store.subscribe:noBrowserSubscription,enabled?store.getSnapshot:noSession,noSession);
+ return user&&localStorage.getItem(ACTIVE_ACCOUNT_KEY)===user.id&&pro.data===true&&!pro.isError?session:null;
 }
 
 // useMembership
@@ -422,9 +437,4 @@ function useLeaveMembership(creatorId: string) {
   });
 }
 
-export { AuthProvider };
-export { useAuth };
-export { useBlueskySession };
-export { useMembershipStatus };
-export { useJoinMembership };
-export { useLeaveMembership };
+export { AuthProvider,useAuth,useLimeProStatus,useBlueskySession,useJoinMembership,useLeaveMembership,useMembershipStatus };

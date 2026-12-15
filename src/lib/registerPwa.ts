@@ -1,4 +1,15 @@
-import { preparePwaReload } from './pwaReload';
+import { flushPostDrafts } from './postDrafts';
+
+export type PwaReloadPreparation = { waitUntil: (operation: Promise<unknown>) => void };
+/** Give mounted composers a chance to commit media bytes before replacing the document. */
+ async function preparePwaReload() {
+  const pending: Promise<unknown>[] = [];
+  window.dispatchEvent(new CustomEvent<PwaReloadPreparation>('lime-pwa-before-reload', {detail:{waitUntil:operation => pending.push(operation)}}));
+  await Promise.all(pending);
+  await flushPostDrafts();
+}
+
+
 
 type Options = { reload?: () => void; prepareReload?: () => Promise<void>; buildId?: string };
 const CHECK_INTERVAL = 60_000;

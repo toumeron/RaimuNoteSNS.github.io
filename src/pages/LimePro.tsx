@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Check, Minus, Activity, Cpu, Gauge, ShieldCheck, ArrowUpRight, ChevronDown, Monitor, Zap, Loader2 } from "lucide-react";
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
+import { ArrowUpRight,Check,ChevronDown,Cpu,Loader2,Monitor,ShieldCheck,Zap } from "lucide-react";
+import React,{ useEffect,useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from 'sonner';
 
 export default function LimeProLanding() {
@@ -120,7 +120,7 @@ export default function LimeProLanding() {
         `
       }} />
 
-      <div className="spacex-font w-full min-h-screen bg-white text-black dark:bg-black dark:text-white transition-colors duration-700 overflow-x-hidden selection:bg-black selection:text-white dark:selection:bg-white dark:selection:text-black">
+      <div data-lime-page-canvas className="spacex-font w-full min-h-screen bg-white text-black dark:bg-black dark:text-white transition-colors duration-700 overflow-x-hidden selection:bg-black selection:text-white dark:selection:bg-white dark:selection:text-black">
         
         <div className="fixed inset-0 z-0 pointer-events-none blueprint-grid opacity-[0.03] dark:opacity-[0.07]" />
         
@@ -174,7 +174,7 @@ export default function LimeProLanding() {
 // ==========================================
 function HeroSection({ onSubscribe, isPurchasing }: { onSubscribe: (e: React.MouseEvent) => void, isPurchasing: boolean }) {
   return (
-    <section className="relative w-full h-screen min-h-[800px] flex flex-col justify-end pb-24 md:pb-32 px-6 md:px-12 lg:px-24 max-w-[1600px] mx-auto overflow-hidden">
+    <section data-lime-content-surface className="relative w-full h-screen min-h-[800px] flex flex-col justify-end pb-24 md:pb-32 px-6 md:px-12 lg:px-24 max-w-[1600px] mx-auto overflow-hidden">
       <div className="absolute top-0 right-0 w-1/2 h-full bg-gradient-to-l from-zinc-100/50 dark:from-zinc-900/30 to-transparent -z-10" />
 
       <div className="max-w-5xl animate-in fade-in slide-in-from-bottom-12 duration-1000">
@@ -227,7 +227,7 @@ function MissionStats() {
   ];
 
   return (
-    <section className="w-full py-20 border-y border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black">
+    <section data-lime-content-surface className="w-full py-20 border-y border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black">
       <div className="max-w-[1600px] mx-auto px-6 md:px-12 grid grid-cols-2 lg:grid-cols-4 gap-12">
         {stats.map((stat) => (
           <div key={stat.label} className="flex flex-col">
@@ -255,7 +255,7 @@ function TechnicalSpecs() {
   ];
 
   return (
-    <section id="specs" className="w-full bg-zinc-50 dark:bg-zinc-950">
+    <section data-lime-content-surface id="specs" className="w-full bg-zinc-50 dark:bg-zinc-950">
       <div className="max-w-[1600px] mx-auto flex flex-col md:flex-row border-l border-zinc-200 dark:border-zinc-800">
         <div className="md:w-1/3 p-12 md:p-24 border-b border-r border-zinc-200 dark:border-zinc-800 flex flex-col justify-between">
           <h2 className="heavy-title text-5xl md:text-7xl">CORE<br />SPECS</h2>
@@ -283,7 +283,7 @@ function TechnicalSpecs() {
 // ==========================================
 function TelemetryOverview() {
   return (
-    <section className="w-full py-32 md:py-48 px-6 bg-white dark:bg-black">
+    <section data-lime-content-surface className="w-full py-32 md:py-48 px-6 bg-white dark:bg-black">
       <div className="max-w-[1400px] mx-auto">
         <div className="grid lg:grid-cols-[1fr_auto_1fr] items-center gap-16 md:gap-24">
           <div className="flex flex-col gap-8">
@@ -319,11 +319,11 @@ function ComparisonGrid() {
   ];
 
   return (
-    <section id="compare" className="w-full py-32 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950">
+    <section data-lime-content-surface id="compare" className="w-full py-32 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950">
       <div className="max-w-[1200px] mx-auto px-6">
         <div className="technical-label mb-12 text-center">Comparative Parameters</div>
-        <div className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black">
-          <div className="grid grid-cols-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
+        <div data-lime-content-surface className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-black">
+          <div data-lime-content-surface className="grid grid-cols-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
             <div className="p-6 text-[10px] font-bold uppercase tracking-widest text-zinc-500">Feature</div>
             <div className="p-6 text-[10px] font-bold uppercase tracking-widest text-zinc-500 text-center">Free</div>
             <div className="p-6 text-[10px] font-bold uppercase tracking-widest text-black dark:text-white text-center">Pro</div>
@@ -352,12 +352,12 @@ function LaunchSequence() {
   ];
 
   return (
-    <section className="w-full py-32 px-6 bg-white dark:bg-black">
+    <section data-lime-content-surface className="w-full py-32 px-6 bg-white dark:bg-black">
       <div className="max-w-[1400px] mx-auto">
         <div className="technical-label mb-20 text-center">Launch Sequence</div>
         <div className="grid md:grid-cols-3 gap-1">
           {steps.map((step) => (
-            <div key={step.t} className="p-12 border border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 flex flex-col items-center text-center">
+            <div key={step.t} data-lime-content-surface className="p-12 border border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 flex flex-col items-center text-center">
               <div className="text-4xl font-black mb-8 border-b-2 border-black dark:border-white pb-2">{step.t}</div>
               <h4 className="text-xl font-black mb-4 uppercase tracking-tighter">{step.title}</h4>
               <p className="text-sm text-zinc-500 font-medium leading-loose">{step.desc}</p>
@@ -374,7 +374,7 @@ function LaunchSequence() {
 // ==========================================
 function FinalCta({ onSubscribe, isPurchasing }: { onSubscribe: (e: React.MouseEvent) => void, isPurchasing: boolean }) {
   return (
-    <section id="join" className="relative w-full py-56 bg-white dark:bg-black border-t border-zinc-200 dark:border-zinc-800 flex flex-col items-center justify-center text-center overflow-hidden px-6">
+    <section data-lime-content-surface id="join" className="relative w-full py-56 bg-white dark:bg-black border-t border-zinc-200 dark:border-zinc-800 flex flex-col items-center justify-center text-center overflow-hidden px-6">
       <div className="absolute inset-0 blueprint-grid opacity-[0.05] dark:opacity-[0.1]" />
       <div className="relative z-10 max-w-4xl">
         <h2 className="heavy-title text-6xl md:text-9xl mb-16">今すぐ登録</h2>

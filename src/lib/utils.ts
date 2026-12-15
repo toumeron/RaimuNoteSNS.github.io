@@ -1,13 +1,13 @@
-import "dayjs/locale/ja";
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-import { type QueryClient } from "@tanstack/react-query";
-import { type CommentWithAuthor, type PostWithAuthor, type User } from "@/types/index";
-import { type PostTabFilter, type PostTabSort } from "@/components/ui/avatar";
-import { type BlueskyAuthorFeedPage } from "@/lib/bluesky";
 import { type FeedCursor } from "@/api/posts";
+import { type PostTabFilter,type PostTabSort } from "@/components/avatar";
+import { type BlueskyAuthorFeedPage } from "@/lib/bluesky";
+import { type CommentWithAuthor,type PostWithAuthor,type User } from "@/types/index";
+import { type QueryClient } from "@tanstack/react-query";
+import { clsx,type ClassValue } from "clsx";
+import dayjs from "dayjs";
+import "dayjs/locale/ja";
+import relativeTime from "dayjs/plugin/relativeTime";
+import { twMerge } from "tailwind-merge";
 
 // utils
 function cn(...inputs: ClassValue[]) {
@@ -245,7 +245,11 @@ function canShowPostLinkPreview(post:PreviewPost,embedded=false):boolean{
 }
 const QUOTE_TEXT_LIMIT=140;
 function quotePreviewText(content:string):string{
- const characters=Array.from(content);return characters.length>QUOTE_TEXT_LIMIT?characters.slice(0,QUOTE_TEXT_LIMIT).join('').trimEnd()+'…':content;
+ const characters=Array.from(content);if(characters.length<=QUOTE_TEXT_LIMIT)return content;
+ const prefix=characters.slice(0,QUOTE_TEXT_LIMIT).join('');
+ const link=[...content.matchAll(/https?:\/\/[^\s<>]+/g)].find(match=>match.index<prefix.length&&match.index+match[0].length>=prefix.length);
+ // Shorten the label in the card, never the URL used by its anchor.
+ return link?content.slice(0,link.index+link[0].length)+' …':prefix.trimEnd()+'…';
 }
 
 // spaceLinks
@@ -259,7 +263,6 @@ function spaceLinkIn(content: string): { id: string; text: string } | null {
   }
   return null;
 }
-const spacePublicLink = (id: string) => `https://toumeron.github.io/RaimuNoteSNS.github.io/spaces/${encodeURIComponent(id)}`;
 
 // polls
 type PollOption={label:string;image?:string;votes:number};
@@ -512,60 +515,8 @@ function twitterReplyText(content:string,isReply:boolean):string{
  return isReply?content.replace(/^(?:\s*@[A-Za-z0-9_]{1,15}(?=\s|$)\s*)+/,''):content;
 }
 
-export { cn };
-export { splitMentionText };
-export { mentionProfileHandle };
-export { externalRead };
-export { accountSearchScore };
-export { externalFetch };
-export { getYouTubeId };
-export { isInstalledPwa };
-export { isIosPwa };
-export { isIpad };
-export type { ExternalReadPriority };
-export { formatRelative };
-export { formatDate };
-export { displayUsername };
-export { getClientName };
-export { randomUUID };
-export { isMobileDrawerBlocked };
-export { MOBILE_DRAWER_EDGE_ZONE };
-export { splitStickers };
-export { stickerUrl };
-export { draftEmojiCharacter };
-export { insertDraftEmoji };
-export type { CustomSticker };
-export { stickerToken };
-export { appendSticker };
-export { hasStickers };
-export { stickersAreInline };
-export { draftEmojiName };
-export { hasDraftEmojis };
-export { serializeDraftEmojis };
-export { hasAttachedPostVideo };
-export { canShowPostLinkPreview };
-export { quotePreviewText };
-export { QUOTE_TEXT_LIMIT };
-export { spaceLinkIn };
-export { spacePublicLink };
-export { validatePollDraft };
-export { pollRemaining };
-export { pollPercent };
-export type { PollOption };
-export type { Poll };
-export type { PollDraft };
-export { updateLikeCountCache };
-export { commentThreadUrl };
-export { getCommentAncestors };
-export { getAuthorReplyConversations };
-export { buildProfileReplyThreads };
-export { externalProfileReplyThread };
-export { profilePostIdentity };
-export { selectProfilePosts };
-export { collectProfilePages };
-export { uniqueProfileMediaPosts };
-export { nextTwitterReplyCursor };
-export { twitterReplyText };
+export { accountSearchScore,appendSticker,buildProfileReplyThreads,canShowPostLinkPreview,cn,collectProfilePages,commentThreadUrl,displayUsername,draftEmojiCharacter,draftEmojiName,externalFetch,externalProfileReplyThread,externalRead,formatDate,formatRelative,getAuthorReplyConversations,getClientName,getCommentAncestors,getYouTubeId,hasAttachedPostVideo,hasDraftEmojis,hasStickers,insertDraftEmoji,isInstalledPwa,isIosPwa,isIpad,isMobileDrawerBlocked,mentionProfileHandle,MOBILE_DRAWER_EDGE_ZONE,nextTwitterReplyCursor,pollPercent,pollRemaining,profilePostIdentity,quotePreviewText,randomUUID,selectProfilePosts,serializeDraftEmojis,spaceLinkIn,splitMentionText,splitStickers,stickersAreInline,stickerUrl,twitterReplyText,uniqueProfileMediaPosts,updateLikeCountCache,validatePollDraft };
+export type { CustomSticker,Poll,PollDraft };
 
 
 // transientCache
@@ -590,13 +541,13 @@ export class TransientCache<K,V>{
  }
  sweep(){const now=Date.now();for(const [key,entry]of this.records)if(entry.until<=now)this.records.delete(key);}
 }
-export function sweepTransientCaches(){caches.forEach(cache=>cache.sweep());}
+ function sweepTransientCaches(){caches.forEach(cache=>cache.sweep());}
 
 
 // pwaPerformance
 export function pwaQueryGcTime(){return isInstalledPwa()?90_000:300_000;}
 /** Bound inactive route data only; never truncate a visible feed or cancel a read. */
-export function trimInactivePwaQueries(client:QueryClient,maxQueries=32,maxItems=1200){
+ function trimInactivePwaQueries(client:QueryClient,maxQueries=32,maxItems=1200){
  if(!isInstalledPwa())return;
  const entries=client.getQueryCache().getAll().filter(query=>query.getObserversCount()===0&&query.state.fetchStatus==='idle').sort((a,b)=>b.state.dataUpdatedAt-a.state.dataUpdatedAt);
  let count=0,items=0;
@@ -650,12 +601,12 @@ export function bindVisibleRenderLoop(element:Element,setLoop:(loop:(()=>void)|n
 // accountSearchRanking
 export const normalizeAccountText=(value:string|null|undefined)=>(value??'').normalize('NFKC').toLocaleLowerCase().replace(/^@+/, '').replace(/:[a-z0-9_]+:/gi,' ').replace(/[ァ-ヶ]/g,char=>String.fromCharCode(char.charCodeAt(0)-0x60)).trim();
 const normalize=normalizeAccountText;
-export const accountHandleKey=(username:string)=>normalize(username).replace(/@x\.com$/,'@twitter.com');
+ const accountHandleKey=(username:string)=>normalize(username).replace(/@x\.com$/,'@twitter.com');
 export function followedAccountMatcher(following:readonly User[]){
  const ids=new Set(following.map(user=>user.id)),handles=new Set(following.map(user=>accountHandleKey(user.username)).filter(Boolean));
  return (user:Pick<User,'id'|'username'>)=>ids.has(user.id)||handles.has(accountHandleKey(user.username));
 }
-export function accountQueryScore(user:User,query:string):number{
+ function accountQueryScore(user:User,query:string):number{
  const terms=normalize(query.trim()).split(/\s+/).filter(Boolean);if(!terms.length)return 0;
  const fields=[normalize(user.displayName),normalize(user.username)],bio=normalize(user.bio??'');
  let score=0;
@@ -763,12 +714,13 @@ const SOURCE_PAGE_SIZE = 10;
 const TIMELINE_PAGE_SIZE = 20;
 
 type SourceCursor = { done: boolean; posts: PostWithAuthor[] };
-export type TimelineCursor = {
+ type TimelineCursor = {
   lime: SourceCursor & { page: number; before?: FeedCursor };
   bluesky: Record<string, SourceCursor & { cursor: string | null }>;
+  seen?: string[];
 };
 export type TimelinePage = { posts: PostWithAuthor[]; next: TimelineCursor | undefined };
-export type TimelineSources = {
+ type TimelineSources = {
   lime: (page: number, limit: number, before?: FeedCursor) => Promise<PostWithAuthor[]>;
   bluesky: (handle: string, cursor: string | null, limit: number) => Promise<BlueskyAuthorFeedPage>;
 };
@@ -808,13 +760,13 @@ type SourceRead = {settled:boolean;result?:SourceResult;error?:unknown;promise:P
 const pendingReads=new WeakMap<SourceCursor,SourceRead>();
 let activeAuthorReads=0;
 const authorReads:Array<()=>void>=[];
-function readAuthor<T>(load:()=>Promise<T>):Promise<T>{
+function readAuthor<T>(load:()=>Promise<T>, concurrency = 2):Promise<T>{
  return new Promise((resolve,reject)=>{
   const start=()=>{
    activeAuthorReads++;
-   void load().then(resolve,reject).finally(()=>{activeAuthorReads--;authorReads.shift()?.();});
+   void Promise.resolve().then(load).then(resolve,reject).finally(()=>{activeAuthorReads--;authorReads.shift()?.();});
   };
-  if(activeAuthorReads<2)start();else authorReads.push(start);
+  if(activeAuthorReads<concurrency)start();else authorReads.push(start);
  });
 }
 function sourceRead(state:SourceCursor,load:()=>Promise<SourceResult>):SourceRead{
@@ -832,7 +784,7 @@ export function watchTimelineSources(cursor:TimelineCursor,onReady:()=>void):()=
 /** Publish already-started source responses without starting another page read. */
 export function collectReadyTimelineSources(previous:TimelineCursor):TimelinePage|undefined{
  let changed=false;
- const posts:PostWithAuthor[]=[];
+ const posts:PostWithAuthor[]=[],seen=new Set(previous.seen??[]);
  const collect=<T extends SourceCursor>(old:T):T=>{
   const state={...old,posts:[...old.posts]},job=pendingReads.get(old);
   if(!job)return state;
@@ -840,13 +792,13 @@ export function collectReadyTimelineSources(previous:TimelineCursor):TimelinePag
   changed=true;
   if(job.error)return state; // Keep the original position for an ordinary retry.
   Object.assign(state,job.result,{posts:[]});
-  posts.push(...(job.result?.posts??[]).filter(isTimelinePost));
+  for(const post of (job.result?.posts??[]).filter(isTimelinePost)){if(seen.has(post.id))continue;seen.add(post.id);posts.push(post);}
   return state;
  };
  const lime=collect(previous.lime),bluesky=Object.fromEntries(Object.entries(previous.bluesky).map(([handle,state])=>[handle,collect(state)]));
  if(!changed)return undefined;
  const states=[lime,...Object.values(bluesky)];
- return {posts:posts.sort(newestFirst),next:states.some(state=>!state.done||state.posts.length)?{lime,bluesky}:undefined};
+ return {posts:posts.sort(newestFirst),next:states.some(state=>!state.done||state.posts.length)?{lime,bluesky,...(previous.seen?{seen:[...seen]}:{})}:undefined};
 }
 /** Keep slow reads for the next page without making ready posts wait for every account. */
 export async function loadTimelinePage(previous: TimelineCursor, sources: TimelineSources): Promise<TimelinePage> {
@@ -909,6 +861,50 @@ export async function loadTimelinePage(previous: TimelineCursor, sources: Timeli
  return {posts,next:hasMore?{lime,bluesky}:undefined};
 }
 
+/** Complete each source read before publishing a page. No timed partial
+ * results or background insertion: every active source has a known head. */
+export async function loadChronologicalTimelinePage(previous: TimelineCursor, sources: TimelineSources): Promise<TimelinePage> {
+ const lime={...previous.lime,posts:[...previous.lime.posts]};
+ const bluesky=Object.fromEntries(Object.entries(previous.bluesky).map(([handle,state])=>[handle,{...state,posts:[...state.posts]}]));
+ const handles=new Map<SourceCursor,string>(Object.entries(bluesky).map(([handle,state])=>[state,handle]));
+ const states=[lime,...Object.values(bluesky)],posts:PostWithAuthor[]=[],seen=new Set(previous.seen??[]);
+ // One full display page per request avoids immediately refetching busy authors.
+ const batch=TIMELINE_PAGE_SIZE;
+ const fill=async(state:SourceCursor)=>{
+  // Follow filtered/duplicate-only pages within this read, without holding a
+  // worker slot while other accounts could be making progress.
+  while(!state.done&&!state.posts.length){
+   if(state===lime){
+    const rows=await sources.lime(lime.page,batch,lime.before);
+    const ordered=[...rows].sort(newestFirst),oldest=ordered.at(-1);
+    if(oldest&&lime.before&&oldest.createdAt===lime.before.createdAt&&oldest.id===lime.before.id)throw new Error('Timeline cursor did not advance');
+    lime.page++;lime.done=rows.length<batch;
+    if(oldest)lime.before={createdAt:oldest.createdAt,id:oldest.id};
+    lime.posts=ordered.filter(post=>isTimelinePost(post)&&!seen.has(post.id));
+   }else{
+    const source=state as TimelineCursor['bluesky'][string],handle=handles.get(state)!;
+    const page=await readAuthor(()=>sources.bluesky(handle,source.cursor,batch),6);
+    if(page.cursor&&page.cursor===source.cursor)throw new Error(`Feed cursor did not advance for ${handle}`);
+    source.cursor=page.cursor;source.done=!page.cursor;
+    source.posts=page.posts.map(normalizeTimelineBlueskyPost).filter(post=>isTimelinePost(post)&&!seen.has(post.id)).sort(newestFirst);
+   }
+  }
+ };
+ while(posts.length<TIMELINE_PAGE_SIZE){
+  // allSettled also waits for failures: no read may finish after this page.
+  const results=await Promise.allSettled(states.filter(state=>!state.done&&!state.posts.length).map(fill));
+  const failed=results.find((result):result is PromiseRejectedResult=>result.status==='rejected');
+  if(failed)throw failed.reason; // Keep the previous page/cursors intact for retry.
+  let newest:SourceCursor|undefined;
+  for(const state of states)if(state.posts.length&&(!newest||newestFirst(state.posts[0],newest.posts[0])<0))newest=state;
+  if(!newest)break;
+  const post=newest.posts.shift()!;
+  if(seen.has(post.id))continue;
+  seen.add(post.id);posts.push(post);
+ }
+ return {posts,next:states.some(state=>!state.done||state.posts.length)?{lime,bluesky,seen:[...seen]}:undefined};
+}
+
 /** Replies stay on reply/profile screens. Quotes remain timeline posts. */
 export function isTimelinePost(post:PostWithAuthor):boolean {
  return !post.replyId&&!post.replyPostId&&!post.externalReplyToId&&!(post.parentId&&!post.isQuote);
@@ -921,4 +917,70 @@ export function showTimelineEmpty(loading:boolean,fetching:boolean,error:boolean
 /** Latest is LimeNote-only; a native quote may still contain an external parent. */
 export function isLimeNoteTimelinePost(post:PostWithAuthor):boolean{
  return (!post.source||post.source==='lime')&&!/^(?:bsky:|misskey:|x:)/.test(post.id);
+}
+
+
+/** Community posts stay under their community, including reply permalinks. */
+export function postPath(post:{id:string;communityId?:string;replyPostId?:string;replyId?:string}){
+ const root=post.replyPostId??post.id;
+ const path=post.communityId?`/communities/${encodeURIComponent(post.communityId)}/post/${encodeURIComponent(root)}`:`/post/${encodeURIComponent(post.id)}`;
+ return post.communityId&&post.replyId?`${path}?reply=${encodeURIComponent(post.replyId)}`:path;
+}
+
+export function postActivityPath(post:Parameters<typeof postPath>[0]){return postPath(post).split('?')[0]+'/activity';}
+
+
+type Identity = {userId?:string|null;sessionId?:string|null;loading?:boolean;switching?:boolean};
+/** Unresolved authentication must never be presented as somebody else's profile. */
+export function profileIdentity(profileId:string, auth:Identity) {
+  const viewerId=auth.sessionId??auth.userId??null;
+  const resolving=!!auth.loading||!!auth.switching||!viewerId||!!(auth.sessionId&&auth.userId&&auth.sessionId!==auth.userId);
+  return {viewerId,isMe:!resolving&&viewerId===profileId,canInteract:!resolving&&viewerId!==profileId};
+}
+
+
+/** Profile dates are calendar dates; never parse them as UTC timestamps. */
+export function localDateString(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export function isValidBirthDate(value: string, today = localDateString()): boolean {
+  if (!value) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01' || value > today) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+export function formatProfileBirthDate(value: string): string {
+  if (!value || !isValidBirthDate(value)) return '';
+  const [year, month, day] = value.split('-').map(Number);
+  return `${year}年${month}月${day}日`;
+}
+
+export function normalizeProfileWebsite(value: string): string {
+  const text = value.trim();
+  if (!text) return '';
+  if (text.startsWith('/') || text.length > 2048 || /[\s\\]/.test(text) || Array.from(text).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) throw new Error('Invalid website');
+  // Only allow an omitted scheme on a host, never reinterpret an unsafe scheme.
+  const candidate = /^[a-z][a-z\d+.-]*:/i.test(text) ? text : `https://${text}`;
+  if (!/^https?:\/\//i.test(candidate) || !candidate.split('://')[1]?.split(/[/?#]/)[0].includes('.')) throw new Error('Invalid website');
+  const url = new URL(candidate);
+  if (!['https:', 'http:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.href.length > 2048) throw new Error('Invalid website');
+  const labels = url.hostname.split('.');
+  const isIpv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(url.hostname) && labels.every(label => Number(label) <= 255);
+  const isDomain = labels.length >= 2 && labels.every(label => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label))
+    && /^(?:[a-z]{2,63}|xn--[a-z\d-]+)$/i.test(labels.at(-1) ?? '');
+  if (!isDomain && !isIpv4) throw new Error('Invalid website');
+  // Validate with URL, but preserve the user's case and Unicode spelling.
+  return candidate;
+}
+
+/** Shared by the Header and activity panel so selection and tab widths stay aligned. */
+export function postActivitySelection(postId:string,params:Pick<URLSearchParams,'get'>){
+ const options=[{id:'quotes',label:'引用'},{id:'reposts',label:'リポスト'},{id:'likes',label:'いいね'}] as const;
+ const tabs=postId.startsWith('x:')?options.filter(item=>item.id!=='likes'):options;
+ const requested=params.get('tab')==='reposts'?'reposts':params.get('tab')==='likes'||!params.get('tab')&&!!params.get('reply')?'likes':'quotes';
+ return {tabs,tab:tabs.some(item=>item.id===requested)?requested:'reposts'} as const;
 }
